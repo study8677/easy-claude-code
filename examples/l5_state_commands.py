@@ -207,6 +207,8 @@ def handle_input(text: str, store: AppStateStore) -> str | None:
     """
     if text.startswith("/"):
         parts = text[1:].split(None, 1)
+        if not parts:
+            return "输入 /help 查看所有命令"
         name, args = parts[0], parts[1] if len(parts) > 1 else ""
         cmd = COMMANDS.get(name)
         if cmd:
