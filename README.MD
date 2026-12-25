@@ -27,7 +27,7 @@
 
 ## 这个仓库里每类材料是干什么的
 
-- `examples/`：9 个可运行 Python 示例，把主线拆成可观察切片
+- `examples/`：9 个核心主线示例 + 1 个 MCP 扩展示例（共 10 个可运行 Python 示例），把主线拆成可观察切片
 - [`docs/paths/`](./docs/paths/README.md)：正式学习路线；告诉你 P1-P4 每阶段只学什么
 - [`docs/example-source-bridge.md`](./docs/example-source-bridge.md)：把示例、主线位置、source-map 和真实源码对起来
 - [docs/source-map.md](./docs/source-map.md)：按调用链追踪主线与关键分支
@@ -41,7 +41,7 @@
 - [docs/exercises.md](./docs/exercises.md)：练习册
 - [docs/faq.md](./docs/faq.md)：常见问题
 
-## 9 个 examples 在主线中的位置
+## 10 个 examples 在主线中的位置（9 个核心示例 + 1 个 MCP 扩展）
 
 | Example | 主线位置 | 读者要抓住什么 |
 |---|---|---|
