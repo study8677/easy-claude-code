@@ -1,0 +1,235 @@
+import io
+import os
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from examples import _terminal
+from examples import l1_startup as startup
+from examples import l4_ui_ink as ui
+from examples import l5_state_commands as state
+from examples import l6_advanced as advanced
+from examples import l9_context_mgmt as context
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class StartupTests(unittest.TestCase):
+    def test_config_defaults_and_utf8(self):
+        with TemporaryDirectory(dir=ROOT) as folder, redirect_stderr(io.StringIO()):
+            path = Path(folder) / "config.json"
+            defaults = startup.load_config(path)
+            self.assertEqual(startup.load_config(Path(folder)), defaults)
+            for data in (b"[]", b"{", b"\xff", b'{"model": 1, "cwd": null}'):
+                path.write_bytes(data)
+                self.assertEqual(startup.load_config(path), defaults)
+            path.write_text('{"model":"模型"}', encoding="utf-8")
+            self.assertEqual(startup.load_config(path), {**defaults, "model": "模型"})
+
+    def test_setup_validation_and_environment(self):
+        with redirect_stdout(io.StringIO()):
+            before = os.environ.copy()
+            with self.assertRaises(ValueError):
+                startup.setup({"cwd": __file__})
+            self.assertNotEqual(startup.setup({"cwd": ROOT}), startup.setup({"cwd": ROOT}))
+            self.assertEqual(os.environ.copy(), before)
+            self.assertEqual(startup.run_non_interactive("demo"), 0)
+
+    def test_cli_routing(self):
+        with (
+            patch.object(
+                startup,
+                "load_config",
+                return_value={"cwd": ROOT, "permission_mode": "default", "model": "test"},
+            ),
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()),
+        ):
+            startup.main(["--print", "hello", "world"])
+            self.assertIn("[checkpoint] main_entry", out.getvalue())
+            self.assertIn("hello world", out.getvalue())
+            with patch.object(startup, "run_interactive_repl") as repl:
+                startup.main(["how", "to", "serve"])
+                repl.assert_called_once_with("how to serve")
+            with patch.object(startup, "run_server_mode") as serve:
+                startup.main(["serve", "--port", "1234"])
+                serve.assert_called_once_with(1234)
+            for argv, code in [(["--print"], 2), (["--help"], 0), (["serve", "--port", "0"], 2)]:
+                with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit) as error:
+                    startup.main(argv)
+                self.assertEqual(error.exception.code, code)
+                self.assertNotIn("[checkpoint]", output.getvalue())
+
+
+class UITests(unittest.TestCase):
+    def test_configure_output_handles_both_streams(self):
+        with redirect_stdout(Mock()) as stdout, redirect_stderr(Mock()) as stderr:
+            _terminal.configure_output()
+        for stream in (stdout, stderr):
+            stream.reconfigure.assert_called_once_with(errors="backslashreplace")
+
+    def test_format_and_invalid_update(self):
+        view = ui.UIState(status="thinking")
+        expected = ui.format_ui(view)
+        stream = io.StringIO()
+        ui.render(view, stream)
+        self.assertEqual(stream.getvalue(), expected)
+        self.assertNotIn("\033", expected)
+        with self.assertRaises(ValueError):
+            ui.update(view, status="done", bogus=True)
+        self.assertEqual(view.status, "thinking")
+
+    def test_spinner_serializes_updates_and_joins_on_error(self):
+        view = ui.UIState()
+        started = threading.Event()
+        frames = []
+
+        class Output(io.StringIO):
+            def write(self, text):
+                frames.append(text)
+                if threading.current_thread() is not threading.main_thread():
+                    started.set()
+                return super().write(text)
+
+        before = set(threading.enumerate())
+        with redirect_stdout(Output()), self.assertRaises(KeyboardInterrupt), ui.spinner(view):
+            self.assertTrue(started.wait(2))
+            for i in range(30):
+                ui.update(view, active_tool=f"tool-{i}", cost_usd=i)
+            raise KeyboardInterrupt
+        self.assertFalse(set(threading.enumerate()) - before)
+        self.assertGreater(view.spinner_frame, 0)
+        self.assertTrue(all(frame.count("Layer 4") == 1 for frame in frames))
+        self.assertIn("tool-29", frames[-1])
+        self.assertIn("$29.0000", frames[-1])
+
+
+class StoreTests(unittest.TestCase):
+    def test_slash_clear_compact_undo(self):
+        change = Mock()
+        store = state.AppStateStore(state.AppState(cost_usd=3.5), change)
+        for text in ["/", "/    ", "  /\t"]:
+            self.assertIn("/help", state.handle_input(text, store))
+        state.handle_input("/compact", store)
+        store.set(replace)
+        change.assert_not_called()
+        state.handle_input("hello", store)
+        state.handle_input("/model demo", store)
+        previous = store.get()
+        state.handle_input("/clear", store)
+        cleared = store.get()
+        self.assertEqual(cleared, replace(previous, messages=()))
+        self.assertTrue(store.undo())
+        change.assert_called_with(cleared, previous)
+        self.assertEqual(store.get(), previous)
+
+    def test_nested_data_cannot_mutate_snapshots(self):
+        store = state.AppStateStore(state.AppState(), max_history=1)
+        state.add_tool_result(store, "id", "original")
+        store.get().messages[0]["content"][0]["content"] = "modified"
+        state.add_message(store, "assistant", "done")
+        self.assertTrue(store.undo())
+        self.assertEqual(store.get().messages[0]["content"][0]["content"], "original")
+        self.assertFalse(store.undo())
+
+    def test_atomic_updates(self):
+        store = state.AppStateStore(state.AppState())
+
+        def charge():
+            for _ in range(50):
+                store.set(lambda s: replace(s, cost_usd=s.cost_usd + 1))
+
+        threads = [threading.Thread(target=charge) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(store.get().cost_usd, 200)
+
+
+class AdvancedTests(unittest.TestCase):
+    def test_yaml_subset(self):
+        skill = advanced.parse_skill(advanced.SKILL_EXAMPLE)
+        self.assertEqual(skill.allowed_tools, ["bash"])
+        for tools in ("['read-file', bash]", "\n  - 'read-file'\n  - bash"):
+            text = f"---\nname: 'demo'\ndescription: \"a --- b\"\nallowed_tools: {tools}\n---\nbody\n---"
+            skill = advanced.parse_skill(text)
+            self.assertEqual(skill.allowed_tools, ["read-file", "bash"])
+            self.assertEqual(
+                (skill.name, skill.description, skill.prompt_template), ("demo", "a --- b", "body\n---")
+            )
+        self.assertIsNone(advanced.parse_skill("---\nname: x"))
+
+    def test_skill_directory(self):
+        with TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder)
+            (path / "a.md").write_text(advanced.SKILL_EXAMPLE, encoding="utf-8")
+            (path / "b.md").write_text(advanced.SKILL_EXAMPLE + "duplicate", encoding="utf-8")
+            (path / "c.md").write_bytes(b"\xff")
+            with self.assertWarns(UserWarning):
+                skills = advanced.load_skills_dir(path)
+            self.assertEqual(skills, {"run-tests": advanced.parse_skill(advanced.SKILL_EXAMPLE)})
+
+    def test_price_and_counts(self):
+        tracker = advanced.CostTracker()
+        for counts in [(-1, 1), (1, -1), (True, 0), (0.1, 0)]:
+            with self.assertRaises(ValueError):
+                tracker.record(*counts)
+        tracker.record(1_000_000, 0)
+        self.assertAlmostEqual(tracker.total_cost_usd(), 0.14)
+        self.assertEqual(tracker.call_count, 1)
+        with self.assertRaises(KeyError):
+            advanced.CostTracker("unknown").total_cost_usd()
+
+    def test_coordinator_reports_all_tasks(self):
+        agent = advanced.CoordinatorAgent()
+        with redirect_stdout(io.StringIO()):
+            tasks = [agent.spawn_worker("task", []) for _ in range(3)]
+            agent.run_worker(tasks[0], "success")
+            agent.run_worker(tasks[1], None)
+        report = agent.collect_results()
+        for expected in ["success", "error", "pending"]:
+            self.assertIn(expected, report)
+
+
+class ContextTests(unittest.TestCase):
+    def test_status_bar_encoding(self):
+        manager = context.ContextWindowManager()
+        for encoding, empty in [("UTF-8", "░"), ("utf8", "░"), ("UTF_8", "░"), ("ascii", "-"), (None, "-")]:
+            with self.subTest(encoding=encoding), redirect_stdout(Mock(encoding=encoding)):
+                self.assertIn(empty * 30, manager.status([], no_color=True))
+
+    def test_short_histories_never_grow(self):
+        history = [{"role": role, "content": "x"} for role in ["user", "assistant"] * 3]
+        for length in range(7):
+            self.assertEqual(context.compact_messages(history[:length])[0], history[:length])
+
+    def test_compaction_preserves_multi_call_turn(self):
+        system = {"role": "system", "content": "keep"}
+        old = [{"role": role, "content": "old"} for role in ["user", "assistant"] * 4]
+        recent = [
+            {"role": "user", "content": "latest"},
+            {"role": "assistant", "tool_calls": [{"id": "1"}, {"id": "2"}]},
+            {"role": "tool", "tool_call_id": "1"},
+            {"role": "tool", "tool_call_id": "2"},
+            {"role": "assistant", "content": "done"},
+            {"role": "user", "content": "follow-up"},
+        ]
+        result, summary = context.compact_messages([system, *old, *recent])
+        self.assertEqual(result[0], system)
+        self.assertEqual(result[3:], recent)
+        self.assertNotIn("latest", summary)
+
+    def test_estimates_and_threshold(self):
+        self.assertGreaterEqual(context.estimate_tokens([{"content": "中" * 10}]), 10)
+        self.assertGreater(context.estimate_tokens([{"content": None, "tool_calls": [{"id": "1"}]}]), 0)
+        mgr = context.ContextWindowManager()
+        mgr.usable = 100
+        self.assertTrue(mgr.should_compact([{"content": "x" * 340}]))
+        line = mgr.status([{"content": "x" * 900}], no_color=True)
+        self.assertEqual(len(line.split("[")[1].split("]")[0]), 30)
+        self.assertNotIn("\033", line)
