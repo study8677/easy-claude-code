@@ -9,7 +9,7 @@ Layer 8 — Async Generator：Claude Code 的流式架构
 
 你会看到：因为 Agent Loop 需要同时满足三个要求：
   1. 流式输出（边生成边显示，不等全部完成）
-  2. 可取消（用户按 Ctrl+C 时立即停止）
+  2. 可取消（在循环检查点观察用户的取消信号）
   3. 可组合（子 Agent 的事件可以 yield* 传递给父 Agent）
 
 回调做不到 #3，Promise 做不到 #1，只有 generator 三者都满足。
@@ -204,8 +204,19 @@ async def query_loop(
 
     取消用法：
         abort = asyncio.Event()
-        asyncio.create_task(query_loop(messages, abort))
-        abort.set()   # 任何时刻都可以取消
+        events = []
+
+        async def consume():
+            async for event in query_loop(messages, abort_signal=abort):
+                events.append(event)
+
+        task = asyncio.create_task(consume())
+        abort.set()   # 在下一个循环检查点观察取消信号
+        await task
+
+    asyncio.create_task 接收 coroutine，不能直接接收 async generator。
+    设置 Event 不会立即中断任意阻塞操作；循环到达检查点时才会处理它。
+    离线检查：python -m unittest discover -s tests -p 'test_l8_cancellation.py'
     """
     turn = 0
 

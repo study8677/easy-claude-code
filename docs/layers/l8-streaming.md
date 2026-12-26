@@ -41,3 +41,9 @@ python examples/l8_streaming.py
 1. Promise、callback、generator 在 Claude Code 这个场景下分别缺什么？
 2. 为什么 `yield*` 是多 Agent / 多层事件穿透的关键？
 3. `services/api/claude.ts` 和 `query.ts` 的边界在哪里？
+
+## 离线取消检查
+
+运行 `python -m unittest discover -s tests -p "test_l8_cancellation.py"`。此检查只使用 Python 标准库，执行文档中的取消示例和真实循环函数，并预先设置取消信号。不初始化 SDK 客户端，也不请求模型。
+
+`asyncio.create_task()` 需要一个消费 async generator 的 coroutine。应等待任务完成。Event 在循环检查点被观察到；设置它不会立即中断任意阻塞操作或正在进行的请求。

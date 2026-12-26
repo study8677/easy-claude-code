@@ -41,3 +41,9 @@ The demo keeps only the event shape and the minimum streaming loop. The real imp
 1. What does Promise, callback, or generator each fail to provide in this specific runtime?
 2. Why is `yield*` crucial for multi-agent and nested event forwarding?
 3. Where is the boundary between `services/api/claude.ts` and `query.ts`?
+
+## Offline cancellation check
+
+Run `python -m unittest discover -s tests -p "test_l8_cancellation.py"`. This standard-library check executes the documented cancellation block with the real loop function and a pre-set cancellation signal. It does not initialize the SDK client or request a model.
+
+`asyncio.create_task()` needs a coroutine that consumes the async generator. Await that task so its completion is observed. The Event is checked at a loop checkpoint; setting it does not immediately interrupt arbitrary blocking work or an in-flight request.
