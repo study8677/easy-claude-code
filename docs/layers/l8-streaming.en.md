@@ -8,11 +8,16 @@ Why does Claude Code use async generators as the core query abstraction instead 
 
 ## Run First
 
+No API key is needed. Install the dependency, then run:
+
 ```bash
+pip install openai
 python examples/l8_streaming.py
 ```
 
-This requires `DEEPSEEK_API_KEY`.
+When the `DEEPSEEK_API_KEY` environment variable is unset or blank, the example starts in offline DRY_RUN mode: type anything at the `You:` prompt to see a scripted event sequence (its `bash` tool call only runs an `echo`), and type `exit` to quit.
+
+Optional: to call a real model, run `export DEEPSEEK_API_KEY=your_key` first, then the same command. This sends requests to the DeepSeek API (which may be billed), and `bash` commands from the model run on your machine without confirmation.
 
 ## Read First
 

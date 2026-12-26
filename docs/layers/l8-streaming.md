@@ -8,11 +8,16 @@
 
 ## 先运行
 
+不需要 API Key。先安装依赖，再运行：
+
 ```bash
+pip install openai
 python examples/l8_streaming.py
 ```
 
-需要 `DEEPSEEK_API_KEY`。
+环境变量 `DEEPSEEK_API_KEY` 未设置或为空时，示例自动进入离线的 DRY_RUN 模式：出现 `You:` 后输入任意内容，即可看到预设的事件序列（其中的 `bash` 工具调用只执行一条 `echo`），输入 `exit` 退出。
+
+可选：想调用真实模型，先执行 `export DEEPSEEK_API_KEY=你的key`，再运行同一条命令。这会请求 DeepSeek API（可能产生费用），并且模型给出的 `bash` 命令会不经确认直接在本机执行。
 
 ## 先看源码
 
