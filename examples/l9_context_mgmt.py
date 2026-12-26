@@ -133,36 +133,42 @@ def compact_messages(messages: list) -> tuple[list, str]:
       1. 调用模型生成摘要（传入 COMPACT_SYSTEM_PROMPT）
       2. 用 SDKCompactBoundaryMessage 标记压缩点（供回放/调试）
       3. 保留系统消息（system prompt 不压缩）
-      4. 用 [Compact] 摘要替换所有 user/assistant/tool 消息
+      4. 用 [Compact] 摘要替换历史消息
+
+    本示例只摘要更早的消息，最近 4 条原样保留。
+    如果压缩后估算用量没有下降，就返回原消息列表。
     """
     system_messages = [m for m in messages if m["role"] == "system"]
     conversation = [m for m in messages if m["role"] != "system"]
 
-    if len(conversation) < 4:
+    older, recent = conversation[:-4], conversation[-4:]
+    if not older:
         return messages, "(消息太少，无需压缩)"
 
     # 生成摘要（真实版本调用模型；这里用规则版）
-    user_count = sum(1 for m in conversation if m["role"] == "user")
-    tool_count = sum(1 for m in conversation if m["role"] == "tool")
+    user_count = sum(1 for m in older if m["role"] == "user")
+    tool_count = sum(1 for m in older if m["role"] == "tool")
     topics = []
-    for m in conversation:
+    for m in older:
         if m["role"] == "user" and isinstance(m.get("content"), str):
             text = m["content"][:80]
             topics.append(text)
 
     summary = (
         f"[对话摘要]\n"
-        f"共 {len(conversation)} 条消息（{user_count} 条用户输入，{tool_count} 条工具结果）\n"
+        f"共 {len(older)} 条消息（{user_count} 条用户输入，{tool_count} 条工具结果）\n"
         f"主要话题：\n"
         + "\n".join(f"  - {t}" for t in topics[:5])
     )
 
     # 压缩后的消息：系统消息 + 一条摘要消息 + 最近 2 轮（保持连贯性）
-    recent = conversation[-4:] if len(conversation) > 4 else conversation
     compacted = system_messages + [
-        {"role": "user", "content": summary},    # 替换全部历史
+        {"role": "user", "content": summary},    # 替换更早的历史
         {"role": "assistant", "content": "好的，我已经了解之前的对话内容。"},
     ] + recent
+
+    if estimate_tokens(compacted) >= estimate_tokens(messages):
+        return messages, "(摘要比原历史更大，保留原消息)"
 
     return compacted, summary
 
