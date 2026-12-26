@@ -39,7 +39,7 @@
 | P1 | 输入 → 启动 / 分流 | `l1_startup.py`, `l4_ui_ink.py` | 请求怎样进入系统，以及 UI 怎样暴露早期状态 |
 | P2 | `queryLoop` → 模型 / 工具 / 回流 | `l2_agent_loop.py`, `l3_tool_system.py`, `l7_permissions.py`, `l8_streaming.py` | 单轮主线怎样推进，工具怎样被调用，权限怎样介入，streaming 怎样贯穿全过程 |
 | P3 | 主线源码直读 | `l5_state_commands.py`, `l9_context_mgmt.py` | 状态与 context 怎样支撑多轮持续运行和源码追踪 |
-| P4 | 主线外的扩展边界 | `l6_advanced.py` | coordinator / cost / skills / runtime 边界怎样挂在主线之外 |
+| P4 | 主线外的扩展边界 | `l6_advanced.py`, [`l10_mcp.py`](../../examples/l10_mcp.py) | coordinator / cost / skills / MCP / runtime 边界怎样挂在主线之外 |
 
 ## 怎么用这组路径
 

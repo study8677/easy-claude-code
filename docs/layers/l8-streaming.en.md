@@ -8,11 +8,13 @@ Why does Claude Code use async generators as the core query abstraction instead 
 
 ## Run First
 
+The offline demo uses only the Python 3.10+ standard library. `--mock` needs no API key or `openai` package. `--non-interactive` runs the demo once.
+
 ```bash
-python examples/l8_streaming.py
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-This requires `DEEPSEEK_API_KEY`.
+For live calls, run `pip install -e ".[live]"`, set `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in the environment or an optional `.env` file (loaded by `python-dotenv`), then omit `--mock`. Use `OPENAI_BASE_URL` for a custom compatible endpoint.
 
 ## Read First
 

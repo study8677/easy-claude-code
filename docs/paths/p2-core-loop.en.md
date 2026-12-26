@@ -62,33 +62,24 @@ Your job here is not to memorize features. It is to see why one request advances
 
 ## Which Example To Run First
 
-Keep `l2_agent_loop.py` as the main anchor:
+Trace one tool call in L2 first. Use L7 to inspect the permission decision and L8 to see how events arrive during the turn.
+
+The offline demo uses only the Python 3.10+ standard library. `--mock` needs no API key or `openai` package. `--non-interactive` runs the demo once.
 
 ```bash
-python examples/l2_agent_loop.py
-```
-
-With an API key, then add the supporting boundaries:
-
-```bash
+python examples/l2_agent_loop.py --mock --non-interactive
 python examples/l7_permissions.py
-python examples/l8_streaming.py
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-Without an API key, at least run:
-
-```bash
-python examples/l7_permissions.py
-```
-
-Do not let `l7` or `l8` steal the spotlight. They support the mainline; they do not replace `l2`.
+For live calls, run `pip install -e ".[live]"`, set `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in the environment or an optional `.env` file (loaded by `python-dotenv`), then omit `--mock`. Use `OPENAI_BASE_URL` for a custom compatible endpoint.
 
 ## Which Layer To Read Next
 
 Read in this order:
 
 1. [L2 Agent Loop](../layers/l2-agent-loop.en.md)
-2. [Source Map: single-turn query path](../source-map.en.md#2-single-turn-query-path)
+2. [Source Map: single-turn query path](../source-map.en.md#step-2-enter-query-loop)
 3. [Example-To-Source Bridge: l2 / l7 / l8](../example-source-bridge.en.md)
 
 Only after the mainline feels stable, add:

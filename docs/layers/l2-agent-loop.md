@@ -8,11 +8,13 @@ Claude Code 如何在“模型回复”和“工具执行”之间持续循环�
 
 ## 先运行
 
+离线演示只需 Python 3.10+ 标准库。`--mock` 无需 API Key 或 `openai`，`--non-interactive` 运行一次后退出。
+
 ```bash
-python examples/l2_agent_loop.py
+python examples/l2_agent_loop.py --mock --non-interactive
 ```
 
-需要 `DEEPSEEK_API_KEY`。
+如需在线运行，先执行 `pip install -e ".[live]"`，在环境变量或可选的 `.env`（由 `python-dotenv` 加载）中设置 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`，然后去掉 `--mock`。可用 `OPENAI_BASE_URL` 指定兼容服务地址。
 
 ## 先看源码
 

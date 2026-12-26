@@ -33,19 +33,16 @@ You are no longer just learning that these concepts exist. You are directly read
 
 ## Which Example To Run First
 
-Return to the example closest to the mainline:
+Before opening the source, compare the tool call in L2 with the event order in L8.
+
+The offline demo uses only the Python 3.10+ standard library. `--mock` needs no API key or `openai` package. `--non-interactive` runs the demo once.
 
 ```bash
-python examples/l2_agent_loop.py
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-If you have an API key, then add:
-
-```bash
-python examples/l8_streaming.py
-```
-
-The goal here is not new concepts. It is to re-anchor the mainline rhythm before you open the real source.
+For live calls, run `pip install -e ".[live]"`, set `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in the environment or an optional `.env` file (loaded by `python-dotenv`), then omit `--mock`. Use `OPENAI_BASE_URL` for a custom compatible endpoint.
 
 ## Which Layer To Read Next
 

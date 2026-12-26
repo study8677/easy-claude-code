@@ -8,7 +8,16 @@
 
 ## 2. 我没有 API Key，哪些内容还能学？
 
-可以先学 `l1`、`l3`、`l4`、`l5`、`l6`、`l7`、`l9`。`l2` 和 `l8` 没 key 时，先看对应 layer 文档和 source map，再去源码里搜关键符号。
+10 个示例都可以离线运行，只需 Python 3.10 及以上版本的标准库，无需 API Key 或第三方依赖。在仓库根目录运行以下命令。
+
+```bash
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
+```
+
+L2 和 L8 在没有密钥时会自动模拟运行（dry run）。即使已有密钥，`--mock` 也会强制离线，跳过 `.env` 和 `openai` 的加载。去掉 `--non-interactive` 即可自行输入提示词。
+
+如需在线运行，先执行 `pip install -e ".[live]"`，在环境变量或可选的 `.env`（由 `python-dotenv` 加载）中设置 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`，然后去掉 `--mock`。可用 `OPENAI_BASE_URL` 指定兼容服务地址。
 
 ## 3. 为什么不直接把源码按文件顺序讲完？
 
@@ -18,9 +27,9 @@
 
 初学者先看 `query.ts`，先理解 loop。进阶读者再去 `QueryEngine.ts`，理解系统 Prompt、skills、plugins、slash commands 如何在进入 loop 前被组装。最稳的顺序仍然是：example -> layer -> source map -> 源码导航。
 
-## 5. 为什么仓库里既有 9 层，又有 L10-L15？
+## 5. 10 个示例和 15 层文档怎样对应？
 
-前 9 层是“有示例支撑的课程主线”。L10-L15 是“源码专题深挖”，主要服务已经进入源码阅读阶段的读者。
+示例 `l1` 到 `l9` 与同编号的文档对应。L10–L15 按源码专题组织。第 10 个示例 [`l10_mcp.py`](../examples/l10_mcp.py) 对应 [L13 扩展机制](./layers/l13-mcp-hooks-plugins.md)，L10 文档讲的是 QueryEngine。
 
 ## 6. 这个仓库的最佳阅读方式是什么？
 

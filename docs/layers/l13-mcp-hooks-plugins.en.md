@@ -6,6 +6,14 @@
 
 Why does Claude Code expose multiple extension surfaces instead of one single “plugin API”?
 
+## Run offline
+
+Run [`l10_mcp.py`](../../examples/l10_mcp.py) to see the client discover tools with `tools/list` and invoke one with `tools/call`. The mock server runs in the same process.
+
+```bash
+python examples/l10_mcp.py
+```
+
 ## Review First
 
 - `l3-tool-system`

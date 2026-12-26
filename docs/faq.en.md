@@ -8,7 +8,16 @@ Yes. Start with `examples/` for intuition, then read `docs/layers/`, and use `do
 
 ## 2. What can I still learn without an API key?
 
-You can start with `l1`, `l3`, `l4`, `l5`, `l6`, `l7`, and `l9`. For `l2` and `l8`, read the matching layer docs and the source map first, then search the suggested symbols in the source.
+All 10 examples run offline with just the Python 3.10+ standard library. No API key or third-party packages are required. Run these commands from the repository root.
+
+```bash
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
+```
+
+L2 and L8 automatically use a dry run when neither key is set. `--mock` forces offline mode even with a key and skips loading `.env` and `openai`. Omit `--non-interactive` to enter prompts yourself.
+
+For live calls, run `pip install -e ".[live]"`, set `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in the environment or an optional `.env` file (loaded by `python-dotenv`), then omit `--mock`. Use `OPENAI_BASE_URL` for a custom compatible endpoint.
 
 ## 3. Why not explain the repo file by file in order?
 
@@ -18,9 +27,9 @@ Because Claude Code was not designed to be learned linearly by directory order. 
 
 If you are new, read `query.ts` first to understand the loop. Then move to `QueryEngine.ts` to understand how system prompts, skills, plugins, and slash commands are staged before the loop begins. The most reliable path is still: example -> layer -> source map -> source navigation.
 
-## 5. Why does the repo have both 9 layers and L10-L15?
+## 5. How do the 10 examples map to the 15 layers?
 
-The first 9 layers are the main course with runnable examples. L10-L15 are source-heavy deep-dive topics for readers who are already inside the codebase.
+Examples `l1` through `l9` match the layers with the same numbers. Layers L10–L15 cover specific source topics. The tenth example, [`l10_mcp.py`](../examples/l10_mcp.py), goes with [L13 on extensions](./layers/l13-mcp-hooks-plugins.en.md). The L10 document covers QueryEngine.
 
 ## 6. What is the best reading workflow?
 

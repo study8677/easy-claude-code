@@ -6,22 +6,24 @@
 
 如果你还没定位主线步骤，先回到 [主线源码导图](./source-map.md)。如果你想继续按阶段学习，再回到 [学习路径页](./paths/README.md)。
 
+> `claudecode_src/` 是已加入 `.gitignore` 的本地源码镜像。下文的镜像路径仅供本地查阅。
+
 ## Example → 主线步骤 → 下一跳源码
 
 > 下表列的是第一跳应该先开的源码文件，不是这些功能的完整 ownership 边界。
 
 | Example | 主线步骤 | 这个 example 刻意简化了什么 | 下一步先开哪些源码文件 |
 |---|---|---|---|
-| `l1_startup.py` | [Step 1 — 启动 / 模式分流](./source-map.md#step-1-startup-routing) | 把 CLI 参数解析、全局配置、runtime mode 分发压成一条启动骨架 | [`main.tsx`](../claudecode_src/src/main.tsx), [`setup.ts`](../claudecode_src/src/setup.ts), [`cli/print.ts`](../claudecode_src/src/cli/print.ts) |
-| `l2_agent_loop.py` | [Step 2 — 进入 `query` / `queryLoop`](./source-map.md#step-2-enter-query-loop) | 把 QueryEngine、turn state、history 拼装收缩成最小单轮 loop | [`QueryEngine.ts`](../claudecode_src/src/QueryEngine.ts), [`query.ts`](../claudecode_src/src/query.ts) |
-| `l3_tool_system.py` | [Step 3 — 模型产出 / 工具选择](./source-map.md#step-3-model-output-tool-selection) | 把真实工具池、schema、模式过滤压成少量工具定义与注册逻辑 | [`Tool.ts`](../claudecode_src/src/Tool.ts), [`tools.ts`](../claudecode_src/src/tools.ts), [`query.ts`](../claudecode_src/src/query.ts) |
-| `l4_ui_ink.py` | [Step 6 — 状态 / UI 更新](./source-map.md#step-6-state-ui-update) | 把 Ink 组件树、状态切片、消息渲染缩成最小可视反馈回路 | [`bootstrap/state.ts`](../claudecode_src/src/bootstrap/state.ts), [`screens/REPL.tsx`](../claudecode_src/src/screens/REPL.tsx), [`components/Messages.tsx`](../claudecode_src/src/components/Messages.tsx) |
-| `l5_state_commands.py` | [Step 6 — 状态 / UI 更新](./source-map.md#step-6-state-ui-update) | 把 pending message、命令分发、history 同步压成简化状态机 | [`screens/REPL.tsx`](../claudecode_src/src/screens/REPL.tsx), [`history.ts`](../claudecode_src/src/history.ts), [`commands/`](../claudecode_src/src/commands) |
-| `l6_advanced.py` | [Step 3 — 模型产出 / 工具选择](./source-map.md#step-3-model-output-tool-selection) | 把多 agent / structured output 的真实边界压成“受控工具 + 受限 worker”示意 | [`tools/SyntheticOutputTool/`](../claudecode_src/src/tools/SyntheticOutputTool), [`coordinator/coordinatorMode.ts`](../claudecode_src/src/coordinator/coordinatorMode.ts), [`cli/print.ts`](../claudecode_src/src/cli/print.ts) |
-| `l7_permissions.py` | [Step 4 — 工具执行](./source-map.md#step-4-tool-execution) | 把多层权限、自动批准、危险命令检查压成最小 gatekeeper | [`tools/BashTool/bashPermissions.ts`](../claudecode_src/src/tools/BashTool/bashPermissions.ts), [`tools/BashTool/bashSecurity.ts`](../claudecode_src/src/tools/BashTool/bashSecurity.ts), [`query.ts`](../claudecode_src/src/query.ts) |
-| `l8_streaming.py` | [Step 3 — 模型产出 / 工具选择](./source-map.md#step-3-model-output-tool-selection) | 把 provider 事件流、chunk repair、stop reason 处理压成可读的 async generator 示例 | [`services/api/claude.ts`](../claudecode_src/src/services/api/claude.ts), [`query.ts`](../claudecode_src/src/query.ts) |
-| `l9_context_mgmt.py` | [Step 7 — 下一轮 / 退出条件](./source-map.md#step-7-next-turn-or-exit) | 把 prompt cache、context trimming、memory extraction 压成”如何让多轮继续”这一条线 | [`constants/prompts.ts`](../claudecode_src/src/constants/prompts.ts), [`utils/context.ts`](../claudecode_src/src/utils/context.ts), [`memdir/memdir.ts`](../claudecode_src/src/memdir/memdir.ts), [`services/extractMemories/extractMemories.ts`](../claudecode_src/src/services/extractMemories/extractMemories.ts) |
-| `l10_mcp.py` | 主线外扩展（工具注册层） | 把 MCP JSON-RPC 协议、McpClient、工具注册合并压成 in-process demo，去掉 stdio/SSE 通信 | [`tools/MCPTool/`](../claudecode_src/src/tools/MCPTool), [`services/mcp/`](../claudecode_src/src/services/mcp) |
+| [`l1_startup.py`](../examples/l1_startup.py) | [Step 1 — 启动 / 模式分流](./source-map.md#step-1-startup-routing) | 把 CLI 参数解析、全局配置、runtime mode 分发压成一条启动骨架 | `claudecode_src/src/main.tsx`, `claudecode_src/src/setup.ts`, `claudecode_src/src/cli/print.ts` |
+| [`l2_agent_loop.py`](../examples/l2_agent_loop.py) | [Step 2 — 进入 `query` / `queryLoop`](./source-map.md#step-2-enter-query-loop) | 把 QueryEngine、turn state、history 拼装收缩成最小单轮 loop | `claudecode_src/src/QueryEngine.ts`, `claudecode_src/src/query.ts` |
+| [`l3_tool_system.py`](../examples/l3_tool_system.py) | [Step 3 — 模型产出 / 工具选择](./source-map.md#step-3-model-output-tool-selection) | 把真实工具池、schema、模式过滤压成少量工具定义与注册逻辑 | `claudecode_src/src/Tool.ts`, `claudecode_src/src/tools.ts`, `claudecode_src/src/query.ts` |
+| [`l4_ui_ink.py`](../examples/l4_ui_ink.py) | [Step 6 — 状态 / UI 更新](./source-map.md#step-6-state-ui-update) | 把 Ink 组件树、状态切片、消息渲染缩成最小可视反馈回路 | `claudecode_src/src/bootstrap/state.ts`, `claudecode_src/src/screens/REPL.tsx`, `claudecode_src/src/components/Messages.tsx` |
+| [`l5_state_commands.py`](../examples/l5_state_commands.py) | [Step 6 — 状态 / UI 更新](./source-map.md#step-6-state-ui-update) | 把 pending message、命令分发、history 同步压成简化状态机 | `claudecode_src/src/screens/REPL.tsx`, `claudecode_src/src/history.ts`, `claudecode_src/src/commands` |
+| [`l6_advanced.py`](../examples/l6_advanced.py) | [Step 3 — 模型产出 / 工具选择](./source-map.md#step-3-model-output-tool-selection) | 把多 agent / structured output 的真实边界压成“受控工具 + 受限 worker”示意 | `claudecode_src/src/tools/SyntheticOutputTool`, `claudecode_src/src/coordinator/coordinatorMode.ts`, `claudecode_src/src/cli/print.ts` |
+| [`l7_permissions.py`](../examples/l7_permissions.py) | [Step 4 — 工具执行](./source-map.md#step-4-tool-execution) | 把多层权限、自动批准、危险命令检查压成最小 gatekeeper | `claudecode_src/src/tools/BashTool/bashPermissions.ts`, `claudecode_src/src/tools/BashTool/bashSecurity.ts`, `claudecode_src/src/query.ts` |
+| [`l8_streaming.py`](../examples/l8_streaming.py) | [Step 3 — 模型产出 / 工具选择](./source-map.md#step-3-model-output-tool-selection) | 把 provider 事件流、chunk repair、stop reason 处理压成可读的 async generator 示例 | `claudecode_src/src/services/api/claude.ts`, `claudecode_src/src/query.ts` |
+| [`l9_context_mgmt.py`](../examples/l9_context_mgmt.py) | [Step 7 — 下一轮 / 退出条件](./source-map.md#step-7-next-turn-or-exit) | 把 prompt cache、context trimming、memory extraction 压成“如何让多轮继续”这一条线 | `claudecode_src/src/constants/prompts.ts`, `claudecode_src/src/utils/context.ts`, `claudecode_src/src/memdir/memdir.ts`, `claudecode_src/src/services/extractMemories/extractMemories.ts` |
+| [`l10_mcp.py`](../examples/l10_mcp.py) | 主线外扩展（工具注册层） | 把 MCP JSON-RPC 协议、McpClient、工具注册合并压成 in-process demo，去掉 stdio/SSE 通信 | `claudecode_src/src/tools/MCPTool`, `claudecode_src/src/services/mcp` |
 
 ## 怎么沿着桥继续走
 

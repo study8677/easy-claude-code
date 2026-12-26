@@ -45,11 +45,12 @@ Once that feels stable, add topic branches as needed:
 
 ```bash
 python examples/l6_advanced.py
+python examples/l10_mcp.py
 python examples/l1_startup.py serve
 python examples/l1_startup.py --print "hello"
 ```
 
-The rule here is not “run every example.” It is “revisit the mainline through the boundary you are studying.”
+Run [`l10_mcp.py`](../../examples/l10_mcp.py) to see the client discover tools with `tools/list` and invoke one with `tools/call`. The mock server runs in the same process.
 
 ## Which Layer To Read Next
 

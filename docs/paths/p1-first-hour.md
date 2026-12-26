@@ -56,7 +56,7 @@ python examples/l4_ui_ink.py
 按这条顺序读：
 
 1. [L1 启动与入口](../layers/l1-startup.md)
-2. [源码导图：启动路径](../source-map.md#1-启动路径)
+2. [源码导图：启动路径](../source-map.md#step-1-startup-routing)
 3. [example 到源码的桥接页：l1](../example-source-bridge.md)
 
 如果你只是想知道后面还会发生什么，可以快速预览：
@@ -109,7 +109,7 @@ python examples/l4_ui_ink.py
 
 先这样接：
 
-1. 看 [source-map 的启动路径](../source-map.md#1-启动路径)
+1. 看 [source-map 的启动路径](../source-map.md#step-1-startup-routing)
 2. 用 [source-navigation](../source-navigation.md) 里的搜索方式搜 `main_entry` / `setup`
 3. 先开 `main.tsx` 和 `setup.ts`
 

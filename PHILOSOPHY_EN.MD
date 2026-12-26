@@ -31,50 +31,57 @@ This is not just a UX choice. It is an architecture choice:
 - shared or hard-to-undo actions should stop for confirmation
 - the cost of one missed confirmation is much higher than the cost of one extra confirmation
 
-When you build your own agent, this principle should outrank feature completeness.
+Compare editing a local draft with force-pushing a shared branch. A teammate may already depend on the remote history. A useful confirmation names the branch and explains what the push would overwrite.
 
 ## 2. Generator As The Core Abstraction
 
 **Source evidence**: `query.ts` exports `query()` and defines `queryLoop()`
 
-Claude Code uses async generators because they solve three problems at once:
+A promise gives the caller one final value. A turn can produce many events before it finishes. In this simplified TypeScript sketch, the caller sees the start event immediately and receives each event from the child generator as it arrives.
 
-- streaming output
-- cancellation
-- composition through `yield*`
+```ts
+async function* query(stream: AsyncIterable<QueryEvent>) {
+  yield { type: 'stream_request_start' }
+  yield* processStream(stream)
+}
 
-This is why nested agent flows can forward events all the way to the UI without inventing a second event bus. The design is less about syntax and more about keeping the runtime model simple.
+async function* parentAgent() {
+  yield* childAgent(subtask)
+  yield { type: 'parent_done' }
+}
+```
+
+Follow a text chunk through both levels of `yield*`. The UI can render the chunk while the child is still running. The caller can stop iteration with `.return()` and signal cancellation to pending work through an `AbortSignal`.
 
 ## 3. A Three-Layer Permission Model
 
 **Source evidence**: `tools/BashTool/bashPermissions.ts`, `tools/BashTool/bashSecurity.ts`
 
-Command execution is guarded by three different layers:
+Trace the decision before a command reaches a tool.
 
-1. semantic safety checks
-2. allow/deny rule matching
-3. an explicit user confirmation fallback
+```text
+Semantic checks  → reject a disallowed operation
+Policy rules     → apply an explicit allow or deny match
+User prompt      → ask about an unresolved command
+```
 
-This layering matters because it separates:
-
-- obviously dangerous commands
-- repeatable user policy
-- everything ambiguous
-
-The result is safer than “always ask” and less annoying than “ask for everything.”
+For example, a command may start with an environment assignment such as `NODE_ENV=prod npm run build`. During rule matching, look for the normalization step that lets the same build rule cover different environment values. The semantic checks have their own identifiers, discussed in section 10.
 
 ## 4. Errors Do Not Need To Surface Immediately
 
 **Source evidence**: `query.ts`, especially `isWithheldMaxOutputTokens()`
 
-Some errors are temporarily withheld so the runtime can attempt recovery before exposing failure to the outside world.
+Suppose the model hits its output limit. QueryEngine may be able to retry with a higher limit, while a caller such as a CI job may treat the first error event as terminal. The order of recovery and reporting determines whether that retry gets a chance to run.
 
-The key insight is operational:
+```ts
+// Simplified recovery path inside the generator
+if (event.type === 'error' && isMaxOutputTokens(event)) {
+  const recovered = await tryRecovery()
+  if (!recovered) yield event
+}
+```
 
-- if a transient failure can be recovered internally, surfacing it too early may cause upstream callers to abort the whole session
-- recovery first, reporting second, often produces a more stable system
-
-This is one of the most instructive patterns in the codebase because it is counterintuitive but pragmatic.
+When reading the event loop, trace both outcomes. A successful retry lets the turn continue. If recovery fails, the original error still reaches the caller.
 
 ## 5. Cache Stability Is A First-Class Concern
 
@@ -86,7 +93,15 @@ Claude Code is designed around prompt-cache friendliness:
 - important session settings are snapshotted once
 - sticky latches avoid changing cache-breaking headers mid-session
 
-The lesson is larger than Claude Code itself: once prompt caching matters economically, architecture starts to bend around cache stability.
+Look for `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` when comparing two turns.
+
+```text
+Stable prefix      Role, rules, tool descriptions
+-----------------  SYSTEM_PROMPT_DYNAMIC_BOUNDARY
+Dynamic context    User, working directory, current time
+```
+
+A changing timestamp early in the prompt would invalidate the prefix shared by the two turns. A similar issue arises with request headers. Once Fast Mode activates its beta header, a sticky latch keeps that header stable for the rest of the session.
 
 ## 6. Memory Is An Index, Not A Dump
 
@@ -97,7 +112,13 @@ Persistent memory is intentionally split into:
 - a tiny index file that is always loaded
 - content files that are loaded only when relevant
 
-This keeps memory lightweight, searchable, and less likely to rot. Claude Code stores what cannot be cheaply rediscovered elsewhere, not everything that happened.
+```text
+MEMORY.md          Short index, capped at 200 lines and subject to a byte limit
+  user_role.md     Reader’s role and preferences
+  project_ctx.md   Project goals and decisions
+```
+
+The four memory types are `user`, `feedback`, `project`, and `reference`. A preference about how to review changes belongs in feedback. A link to a team dashboard belongs in reference. File paths and commit history are usually cheaper to recover from the repository itself.
 
 ## 7. The Coordinator Never Peeks
 
@@ -105,13 +126,13 @@ This keeps memory lightweight, searchable, and less likely to rot. Claude Code s
 
 In coordinator mode, the parent agent does not inspect a worker’s internal state. It waits for a structured output boundary instead.
 
-That preserves:
+```text
+Coordinator
+  ├─ Dependency review worker → SyntheticOutputTool
+  └─ Test worker              → SyntheticOutputTool
+```
 
-- isolation
-- replaceability
-- simpler orchestration logic
-
-The analogy to processes is useful: good boundaries matter more than raw visibility.
+Each worker receives a limited tool set. The coordinator can combine both results without depending on the order of the workers’ intermediate steps. A worker can change its implementation as long as the result contract stays stable.
 
 ## 8. Global State Must Stay Small
 
@@ -123,7 +144,7 @@ The file literally says:
 // DO NOT ADD MORE STATE HERE - BE JUDICIOUS WITH GLOBAL STATE
 ```
 
-That comment expresses a discipline, not just a style preference. Claude Code keeps message history, UI state, and tool-use context out of the global singleton on purpose. The payoff is easier reasoning and lower coupling.
+The session ID, usage counters and sticky latches have session-wide lifetimes. Message history belongs to QueryEngine, UI state belongs to React components, and a query receives tool configuration through `ToolUseContext`. Before adding global state, identify which of those lifetimes a new value needs.
 
 ## 9. A Tool Is Schema Plus Function
 
@@ -135,7 +156,17 @@ The model sees the schema and description. The runtime owns the implementation. 
 - implementations can change without retraining the model’s mental contract
 - descriptions become part of the API surface for tool quality
 
-This is one of the cleanest design ideas in the project and worth copying directly.
+```ts
+// Simplified tool contract
+type ToolDef = {
+  name: string
+  description: string
+  inputSchema: JSONSchema
+  call(input: Input, context: ToolUseContext): ToolResult
+}
+```
+
+Compare the description and schema that the model receives with the local `call` implementation. A useful description tells the model when to choose the tool, which limitations apply and when another tool fits better.
 
 ## 10. Numeric IDs Beat String Labels
 
@@ -147,19 +178,30 @@ Security checks use numeric IDs instead of verbose strings. That improves:
 - privacy and log hygiene
 - long-term stability across renames
 
-It is a small detail with a very strong engineering smell: the code was written by people who expect the system to operate at scale.
+```ts
+// Selected entries
+const BASH_SECURITY_CHECK_IDS = {
+  INCOMPLETE_COMMANDS: 1,
+  JQ_SYSTEM_FUNCTION: 2,
+  OBFUSCATED_FLAGS: 4,
+  SHELL_METACHARACTERS: 5,
+  DANGEROUS_PATTERNS_COMMAND_SUBSTITUTION: 8,
+  ZSH_DANGEROUS_COMMANDS: 20,
+}
+```
+
+A telemetry event can record `{ check_id: 8 }` without including the command. Keeping the ID stable lets maintainers compare counts across releases even after a check is renamed.
 
 ## Closing View
 
-Claude Code repeatedly makes the same kinds of decisions:
-
-- optimize for reversibility
-- prefer recovery over noisy failure
-- keep boundaries explicit
-- treat cache hit rate as architecture
-- make abstractions compose cleanly
-
-Those are the real lessons in the source. The syntax is secondary.
+| Design principle | Where to look |
+|---|---|
+| Enforce safety at the tool boundary | Permission checks before execution |
+| Attempt recovery before reporting failure | Withheld errors in the query loop |
+| Preserve cache hits | Prompt boundaries, snapshots and sticky latches |
+| Compose small parts | Generator delegation and the tool registry |
+| Keep state bounded | Session state and typed memory files |
+| Make consequences visible | Confirmation before hard-to-reverse actions |
 
 For guided reading, continue with:
 

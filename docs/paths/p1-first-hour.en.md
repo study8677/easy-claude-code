@@ -56,7 +56,7 @@ Those previews are not obligations in this stage. They only show that more layer
 Read in this order:
 
 1. [L1 Startup And Entry Points](../layers/l1-startup.en.md)
-2. [Source Map: startup path](../source-map.en.md#1-startup-path)
+2. [Source Map: startup path](../source-map.en.md#step-1-startup-routing)
 3. [Example-To-Source Bridge: l1](../example-source-bridge.en.md)
 
 If you only want a preview of later stages, skim:
@@ -109,7 +109,7 @@ If you still have bandwidth, then add:
 
 Use this sequence:
 
-1. open [source-map: startup path](../source-map.en.md#1-startup-path)
+1. open [source-map: startup path](../source-map.en.md#step-1-startup-routing)
 2. use [source-navigation](../source-navigation.en.md) to search `main_entry` and `setup`
 3. open `main.tsx` and `setup.ts` first
 

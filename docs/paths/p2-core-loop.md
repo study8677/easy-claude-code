@@ -62,33 +62,24 @@ sequenceDiagram
 
 ## 先跑哪个 example
 
-先把 `l2_agent_loop.py` 作为主轴：
+先在 L2 跟踪一次工具调用，再用 L7 查看权限判断，用 L8 观察同一过程中的流式事件。
+
+离线演示只需 Python 3.10+ 标准库。`--mock` 无需 API Key 或 `openai`，`--non-interactive` 运行一次后退出。
 
 ```bash
-python examples/l2_agent_loop.py
-```
-
-有 API Key 时，再补两条边界：
-
-```bash
+python examples/l2_agent_loop.py --mock --non-interactive
 python examples/l7_permissions.py
-python examples/l8_streaming.py
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-没有 API Key 时，至少跑：
-
-```bash
-python examples/l7_permissions.py
-```
-
-不要让 `l7` / `l8` 抢走主角位置：它们是补边界，不是替代 `l2`。
+如需在线运行，先执行 `pip install -e ".[live]"`，在环境变量或可选的 `.env`（由 `python-dotenv` 加载）中设置 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`，然后去掉 `--mock`。可用 `OPENAI_BASE_URL` 指定兼容服务地址。
 
 ## 再读哪篇 layer
 
 按这条顺序读：
 
 1. [L2 Agent 核心循环](../layers/l2-agent-loop.md)
-2. [源码导图：单轮查询主链路](../source-map.md#2-单轮查询主链路)
+2. [源码导图：单轮查询主链路](../source-map.md#step-2-enter-query-loop)
 3. [example 到源码的桥接页：l2 / l7 / l8](../example-source-bridge.md)
 
 当 `l2` 主线站稳之后，再补：

@@ -45,11 +45,12 @@ python examples/l7_permissions.py
 
 ```bash
 python examples/l6_advanced.py
+python examples/l10_mcp.py
 python examples/l1_startup.py serve
 python examples/l1_startup.py --print "hello"
 ```
 
-这里的原则不是“把所有 example 都跑一遍”，而是按边界专题回看主线如何被包围或分叉。
+运行 [`l10_mcp.py`](../../examples/l10_mcp.py)，观察客户端怎样用 `tools/list` 发现工具，再用 `tools/call` 调用工具。模拟服务与客户端在同一进程内运行。
 
 ## 再读哪篇 layer
 
