@@ -17,14 +17,14 @@ Layer 7 — 三层权限系统
 
   第二层：权限规则（用户定义的白名单/黑名单）
     用户可以配置：允许 `git commit:*`、禁止 `npm publish:*`。
-    前缀匹配（npm run:*）或精确匹配。
+    允许规则按前缀或精确匹配，禁止规则按顺序匹配参数。
     有规则命中 → 直接放行或拒绝，不弹提示。
 
   第三层：询问用户（最慢，兜底）
     前两层都没命中 → 弹出确认提示。
     同时智能建议一条规则，方便用户下次直接放行。
 
-这个设计保证了：危险操作永远被拦截，安全操作不打扰用户。
+这个示例只做权限判断，不执行命令。真实 shell 语法需要完整的解析器。
 
 无需 API Key 即可运行。
 
@@ -39,8 +39,12 @@ Layer 7 — 三层权限系统
   4. 先开 `bashPermissions.ts` 和 `bashSecurity.ts`
 """
 
+import posixpath
 import re
 import shlex
+import sys
+import unicodedata
+
 
 # ─────────────────────────────────────────────────────────────
 # 安全检查 ID（对应 bashSecurity.ts 的 BASH_SECURITY_CHECK_IDS）
@@ -55,6 +59,7 @@ class SecurityCheckId:
     FORK_BOMB = 10
     DANGEROUS_ZSH_MODULE = 20
     HEREDOC_INJECTION = 21
+    DANGEROUS_RM = 24   # 示例扩展
 
 class SecurityResult:
     def __init__(self, allowed: bool, check_id: int | None = None, reason: str = ""):
@@ -72,54 +77,86 @@ class SecurityResult:
 # 第一层：语义安全检查（对应 bashSecurity.ts 的 checkBashSecurity()）
 #
 # 关键设计：每个检查器独立、有编号、fail-fast（第一个命中就返回）。
-# 真实代码有 23 个检查器；这里实现最有代表性的 7 个。
+# 只接受一条简单命令。Reject compound syntax even if a prefix matches.
 # ─────────────────────────────────────────────────────────────
-DANGEROUS_RM_PATTERNS = [
-    r'\brm\s+(-[a-zA-Z]*f[a-zA-Z]*|-rf?|--force)\s+/',
-    r'\brm\s+(-[a-zA-Z]*r[a-zA-Z]*)\s+[~/$]',
-]
-
-FORK_BOMB_PATTERN = r':\s*\(\s*\)\s*\{[^}]*:\s*\|[^}]*:\s*&'
-
+MAX_COMMAND = 8192
+# 锚定函数名和递归调用，避免在函数体中反复回溯。
+FORK_BOMB_PATTERN = r"^\s*(\w+|:)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&"
 DANGEROUS_ZSH_MODULES = {"zmodload", "sysread", "ztcp", "zsocket"}
+SENSITIVE_DIRS = ("/etc", "/sys", "/proc", "/dev")
+SENSITIVE_PREFIXES = tuple(d + "/" for d in SENSITIVE_DIRS)
+
+
+def first_command(command: str) -> tuple[str, int | None]:
+    """只在引号外识别操作符。Double quotes still allow command substitution."""
+    quote = ""
+    escaped = False
+    for i, char in enumerate(command):
+        if escaped:
+            escaped = False
+        elif quote == "'":
+            if char == quote:
+                quote = ""
+        elif char == "\\":
+            escaped = True
+        elif char == "`" or command.startswith("$(", i):
+            return command[:i], SecurityCheckId.COMMAND_SUBSTITUTION_INJECT
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif command.startswith("<<", i):
+            return command[:i], SecurityCheckId.HEREDOC_INJECTION
+        elif char in "<>":
+            return command[:i], SecurityCheckId.DANGEROUS_REDIRECT
+        elif char in ";&|(){}\n\r" or command.startswith(("$'", '$"'), i):
+            return command[:i], SecurityCheckId.SHELL_METACHARACTERS
+    return command, None
+
+
+def words(command: str) -> list[str]:
+    """shlex 合并引号、转义，跳过开头的环境变量赋值。"""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return []
+    for i, token in enumerate(tokens):
+        if not re.match(r"^[A-Za-z_]\w*=", token):
+            return tokens[i:]
+    return []
+
+
+def is_sensitive_path(path: str) -> bool:
+    # normpath 会保留开头的双斜杠，需再合并一次。
+    norm = re.sub(r"/+", "/", posixpath.normpath(path))
+    return norm in SENSITIVE_DIRS or norm.startswith(SENSITIVE_PREFIXES)
+
 
 def check_semantic_security(command: str) -> SecurityResult:
-    """
-    第一层：静态分析，检测真正危险的操作。
-    注意：ZSH 危险模块被拦截，即使 Claude Code 本身不执行 ZSH——
-    这是防御未来变化的"深度防御"策略。
-    """
-
-    # 检查器 #10：fork bomb（:(){:|:&};:）
-    if re.search(FORK_BOMB_PATTERN, command):
+    if not isinstance(command, str) or len(command) > MAX_COMMAND:
+        return SecurityResult(False, SecurityCheckId.INCOMPLETE_COMMAND, "无效或过长的命令")
+    if re.match(FORK_BOMB_PATTERN, command):
         return SecurityResult(False, SecurityCheckId.FORK_BOMB, "fork bomb 模式")
+    _, check_id = first_command(command)
+    if check_id:
+        return SecurityResult(False, check_id, "不支持复合命令、重定向、命令替换、特殊引号或花括号展开")
+    if any(unicodedata.category(c) in {"Cc", "Cf"} and c != "\t" for c in command):
+        return SecurityResult(False, SecurityCheckId.OBFUSCATED_FLAGS, "控制字符或不可见字符")
 
-    # 检查器 #6：危险重定向（覆盖系统文件）
-    if re.search(r'>\s*/etc/|>\s*/proc/|>\s*/sys/', command):
-        return SecurityResult(False, SecurityCheckId.DANGEROUS_REDIRECT, "写入系统目录")
-
-    # 检查器 #20：危险 ZSH 模块
-    tokens = set(re.findall(r'\b\w+\b', command))
-    for module in DANGEROUS_ZSH_MODULES:
-        if module in tokens:
-            return SecurityResult(False, SecurityCheckId.DANGEROUS_ZSH_MODULE, f"危险 ZSH 模块: {module}")
-
-    # 检查器 #4：混淆 flag（--fo\rce 等 unicode 欺骗）
-    if re.search(r'--\w*\\[rn]\w*', command):
-        return SecurityResult(False, SecurityCheckId.OBFUSCATED_FLAGS, "混淆 flag")
-
-    # 检查器 #1：不完整命令（以管道/&&/|| 结尾）
-    stripped = command.strip()
-    if stripped.endswith(('|', '&&', '||', ';', '\\')):
+    tokens = words(command)
+    if not tokens or not tokens[0]:
         return SecurityResult(False, SecurityCheckId.INCOMPLETE_COMMAND, "命令不完整")
-
-    # 危险 rm 模式（非强制拦截，但会触发警告）
-    for pattern in DANGEROUS_RM_PATTERNS:
-        if re.search(pattern, command):
-            return SecurityResult(False, SecurityCheckId.DANGEROUS_REDIRECT,
-                                  "递归删除系统路径，风险极高")
-
-    return SecurityResult(True)   # 通过语义检查
+    program = tokens[0].rsplit("/", 1)[-1]
+    if program in DANGEROUS_ZSH_MODULES:
+        return SecurityResult(False, SecurityCheckId.DANGEROUS_ZSH_MODULE, f"危险 ZSH 模块: {program}")
+    if program == "rm" and any(arg.startswith(("/", "~", "$")) for arg in tokens[1:]):
+        return SecurityResult(False, SecurityCheckId.DANGEROUS_RM, "删除敏感路径")
+    if program in {"cp", "mv", "tee", "dd"} and any(
+        is_sensitive_path(arg.removeprefix("of=")) for arg in tokens[1:]
+    ):
+        return SecurityResult(False, SecurityCheckId.DANGEROUS_REDIRECT, "写入系统目录")
+    return SecurityResult(True)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -145,13 +182,24 @@ class PermissionRule:
             self.exact = pattern
 
     def matches(self, command: str) -> bool:
-        # 先去掉 KEY=VAL 环境变量前缀（和真实代码行为一致）
-        cmd = re.sub(r'^\s*(\w+=\S+\s+)+', '', command).strip()
+        if not check_semantic_security(command).allowed:
+            return False
+        return self.matches_tokens(words(command))
 
-        if self.prefix is not None:
-            return cmd.startswith(self.prefix)
-        else:
-            return cmd == self.exact
+    def matches_tokens(self, tokens: list[str]) -> bool:
+        pattern = words(self.prefix if self.prefix is not None else self.exact)
+        if not pattern or not tokens:
+            return False
+        # 禁止规则也覆盖路径和附加参数；允许规则不能把任意同名路径当作可信命令。
+        if not self.allow:
+            if tokens[0].rsplit("/", 1)[-1] != pattern[0].rsplit("/", 1)[-1]:
+                return False
+            # 同一个迭代器只向前扫描，允许参数之间插入其他词，如 git push origin main --force。
+            args = iter(tokens[1:])
+            return all(part in args for part in pattern[1:])
+        if self.exact is not None:
+            return tokens == pattern
+        return tokens[:len(pattern)] == pattern
 
 
 class PermissionSystem:
@@ -167,10 +215,17 @@ class PermissionSystem:
         """
         返回 True（允许）/ False（拒绝）/ None（无匹配规则，进入第三层）
         """
+        # 多条子命令一律拒绝，避免任意一段借用另一段的授权。
+        if not check_semantic_security(command).allowed:
+            return False
+        tokens = words(command)
+        decision = None
         for rule in self.rules:
-            if rule.matches(command):
-                return rule.allow
-        return None   # 没有规则命中
+            if rule.matches_tokens(tokens):
+                if not rule.allow:
+                    return False
+                decision = True
+        return decision
 
 
 # ─────────────────────────────────────────────────────────────
@@ -183,31 +238,30 @@ def suggest_rule(command: str) -> str:
     根据命令生成建议的白名单规则。
     真实代码会分析命令的"语义前缀"（e.g., git commit → git commit:*）
     """
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        tokens = command.split()
-
-    if not tokens:
-        return command
-
-    # 取前两个 token 作为前缀（git commit → "git commit:*"）
-    if len(tokens) >= 2 and not tokens[1].startswith("-"):
-        prefix = f"{tokens[0]} {tokens[1]}"
-    else:
-        prefix = tokens[0]
-
-    return f"{prefix}:*"
+    if len(command) > MAX_COMMAND:
+        return ""
+    simple, _ = first_command(command)
+    tokens = words(simple)
+    if not tokens or not tokens[0]:
+        return ""
+    prefix = tokens[:1]
+    if len(tokens) > 1 and re.fullmatch(r"[\w][\w.-]*", tokens[1]):
+        prefix.append(tokens[1])
+    return shlex.join(prefix) + ":*"
 
 
 def ask_user_permission(command: str) -> bool:
     """第三层：兜底询问"""
+    if not sys.stdin.isatty():
+        return False
     suggestion = suggest_rule(command)
-    print(f"\n  [权限确认] 即将执行:")
+    print("\n  [权限确认] 即将执行:")
     print(f"    {command}")
     print(f"  建议规则（下次自动放行）: {suggestion}")
-    answer = input("  允许？[y/N] ").strip().lower()
-    return answer == "y"
+    try:
+        return input("  允许？[y/N] ").strip().lower() == "y"
+    except (EOFError, KeyboardInterrupt):
+        return False
 
 
 # ─────────────────────────────────────────────────────────────
@@ -239,13 +293,19 @@ def can_execute(command: str, permission_system: PermissionSystem) -> bool:
 # 演示
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    if __package__:
+        from ._terminal import configure_output
+    else:
+        from _terminal import configure_output
+
+    configure_output()
     print("═══ Layer 7：三层权限系统演示 ═══\n")
 
     # 初始化权限系统，预设一些规则
     perm = PermissionSystem()
     perm.add_rule("git commit:*", allow=True)   # git commit 全放行
     perm.add_rule("git push:*",   allow=True)   # git push 全放行
-    perm.add_rule("npm publish",  allow=False)  # 精确禁止 npm publish
+    perm.add_rule("npm publish",  allow=False)  # 禁止 npm publish 及附加参数
     print()
 
     test_commands = [

@@ -32,11 +32,13 @@ Layer 8 — Async Generator：Claude Code 的流式架构
 
 运行方式：
   无需 API Key（DRY_RUN 模式，观察完整事件序列）：
-    python examples/l8_streaming.py
+    python examples/l8_streaming.py --mock
 
   有 API Key（真实 streaming）：
+    pip install openai python-dotenv
     export DEEPSEEK_API_KEY=你的key
     python examples/l8_streaming.py
+    也支持 .env、OPENAI_API_KEY、OPENAI_BASE_URL 和 OPENAI_MODEL。
 
 跑完后下一步：
   1. 读 docs/paths/p2-core-loop.md
@@ -45,96 +47,60 @@ Layer 8 — Async Generator：Claude Code 的流式架构
   4. 先开 `query.ts` 和 `services/api/claude.ts`
 """
 
-import os
-import json
-import subprocess
-from typing import AsyncGenerator
 import asyncio
-from openai import AsyncOpenAI
+from collections.abc import AsyncGenerator
+from contextlib import aclosing, nullcontext, suppress
 
-# ─────────────────────────────────────────────────────────────
-# DRY_RUN 模式：没有 API Key 时自动启用
-# 用预设事件序列走完完整的 async generator loop，
-# 让你不依赖真实 API 也能观察每一个 yield 事件的类型和顺序。
-# ─────────────────────────────────────────────────────────────
-DRY_RUN = not os.environ.get("DEEPSEEK_API_KEY", "").strip()
-
-client = AsyncOpenAI(
-    api_key=os.environ.get("DEEPSEEK_API_KEY", "no-key"),
-    base_url="https://api.deepseek.com/v1",
-)
-MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
-
-# ─────────────────────────────────────────────────────────────
-# Mock 响应序列（DRY_RUN 时使用）
-# 两轮：第 1 轮发起 bash 工具调用，第 2 轮给出最终文本（end_turn）
-# ─────────────────────────────────────────────────────────────
-_MOCK_CALL_ID = "mock_stream_001"
-_mock_stream_turn = 0
-
-_MOCK_STREAM_SCRIPT = [
-    {   # 轮 1：tool_use
-        "content": "我来查一下...",
-        "tool_calls": [{
-            "id": _MOCK_CALL_ID,
-            "type": "function",
-            "function": {"name": "bash",
-                         "arguments": json.dumps({"command": "echo '[mock stream] ls result'"})}
-        }]
-    },
-    {   # 轮 2：end_turn
-        "content": "[DRY_RUN] 看到了！这就是 async generator 的完整事件序列：\n"
-                   "  stream_request_start → text → tool_use → tool_result → stream_request_start → text → done\n"
-                   "每个 yield 都是一个独立事件，UI 层 async for 消费，可取消、可组合。\n"
-                   "现在去 query.ts 搜 'yield { type' 看真实的事件类型定义。",
-        "tool_calls": None
-    },
-]
+try:
+    from examples._model import TOOLS, api_key, cli_options, get_client, model_name, parse_command
+    from examples._safety import command_argv
+    from examples._terminal import configure_output
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _model import TOOLS, api_key, cli_options, get_client, model_name, parse_command
+    from _safety import command_argv
+    from _terminal import configure_output
 
 
-async def mock_api_call(messages):
-    """模拟 API 返回，结构与真实 response 一致。"""
-    global _mock_stream_turn
-    script = _MOCK_STREAM_SCRIPT[min(_mock_stream_turn, len(_MOCK_STREAM_SCRIPT) - 1)]
-    _mock_stream_turn += 1
-    await asyncio.sleep(0.05)  # 模拟网络延迟
+async def mock_api_call(turn: int):
+    """分块模拟文字和被拆开的工具参数。Each query owns its turn counter."""
+    if turn == 1:
+        yield "我来查一下...", []
+        await asyncio.sleep(0.01)
+        yield "", [(0, "mock_stream_001", "bash", '{"command":')]
+        yield "", [(0, "", "", '"echo hello"}')]
+    else:
+        for text in ("[DRY_RUN] 看到了！", "每个 yield 都是一个独立事件，", "UI 层可以实时显示。"):
+            await asyncio.sleep(0.01)
+            yield text, []
 
-    class FakeFunction:
-        def __init__(self, name, arguments): self.name = name; self.arguments = arguments
 
-    class FakeToolCall:
-        def __init__(self, d):
-            self.id = d["id"]; self.type = d["type"]
-            self.function = FakeFunction(d["function"]["name"], d["function"]["arguments"])
-        def model_dump(self):
-            return {"id": self.id, "type": self.type,
-                    "function": {"name": self.function.name, "arguments": self.function.arguments}}
-
-    class FakeMessage:
-        def __init__(self, s):
-            self.content = s["content"]
-            self.tool_calls = [FakeToolCall(tc) for tc in s["tool_calls"]] if s.get("tool_calls") else None
-
-    class FakeChoice:
-        def __init__(self, s): self.message = FakeMessage(s)
-
-    class FakeResponse:
-        def __init__(self, s): self.choices = [FakeChoice(s)]
-
-    return FakeResponse(script)
-
-TOOLS = [{
-    "type": "function",
-    "function": {
-        "name": "bash",
-        "description": "执行 shell 命令",
-        "parameters": {
-            "type": "object",
-            "properties": {"command": {"type": "string"}},
-            "required": ["command"],
-        },
-    },
-}]
+async def live_api_call(client, messages):
+    """流式返回增量，工具名和 JSON 参数可能分散在多个 chunk 中。"""
+    stream = await client.chat.completions.create(
+        model=model_name(), messages=messages, tools=TOOLS, stream=True,
+    )
+    try:
+        finished = False
+        async for chunk in stream:
+            if not chunk.choices:  # usage-only chunk
+                continue
+            choice = chunk.choices[0]
+            delta = choice.delta
+            fragments = []
+            for call in delta.tool_calls or []:
+                fn = call.function
+                fragments.append((call.index, call.id or "", (fn.name or "") if fn else "",
+                                  (fn.arguments or "") if fn else ""))
+            yield delta.content or "", fragments
+            if choice.finish_reason:
+                if choice.finish_reason not in {"stop", "tool_calls"}:
+                    raise ValueError(f"未完成的回复: {choice.finish_reason}")
+                finished = True
+        if not finished:
+            raise ValueError("模型流提前结束")
+    finally:
+        if hasattr(stream, "close"):
+            await stream.close()
 
 
 # ─────────────────────────────────────────────────────────────
@@ -168,15 +134,37 @@ def event_error(message: str, withheld: bool = False) -> dict:
 # ─────────────────────────────────────────────────────────────
 # 工具执行（async 版本，不阻塞事件循环）
 # ─────────────────────────────────────────────────────────────
-async def run_bash_async(command: str) -> str:
-    proc = await asyncio.create_subprocess_shell(
-        command,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-    output = (stdout + stderr).decode(errors="replace").strip()
-    return output[:2000] if len(output) > 2000 else output or "(无输出)"
+async def run_bash_async(command: str, abort_signal: asyncio.Event | None = None,
+                         timeout: float = 30) -> str:
+    if abort_signal and abort_signal.is_set():
+        return "Error: 用户取消"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *command_argv(command), stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except (ValueError, OSError) as exc:
+        return f"Error: {exc}"
+
+    # 同时等待命令、取消信号或超时。Always reap the child, even on task cancellation.
+    output = asyncio.create_task(proc.communicate())
+    tasks = [output]
+    if abort_signal:
+        tasks.append(asyncio.create_task(abort_signal.wait()))
+    try:
+        done, _ = await asyncio.wait(tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        if output not in done:
+            return "Error: 用户取消" if done else "Error: Timeout"
+        stdout, stderr = output.result()
+        return (stdout + stderr).decode("utf-8", errors="replace").strip()[:2000] or "(无输出)"
+    finally:
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+        for task in tasks[1:]:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await proc.wait()
 
 
 # ─────────────────────────────────────────────────────────────
@@ -192,81 +180,82 @@ async def run_bash_async(command: str) -> str:
 #   - Generator: yield 可以暂停/恢复，yield* 可以委托给子 generator
 # ─────────────────────────────────────────────────────────────
 async def query_loop(
-    messages: list,
-    abort_signal: asyncio.Event | None = None,
+    messages: list, abort_signal: asyncio.Event | None = None,
+    dry_run: bool | None = None, max_turns: int = 10, *, client=None,
 ) -> AsyncGenerator[dict, None]:
-    """
-    核心 Agent Loop，以 async generator 形式实现。
+    """用 asyncio.create_task(render_events(query_loop(messages, abort))) 启动消费协程。"""
+    if dry_run is None:
+        dry_run = client is None and not api_key()
+    session = nullcontext(client) if dry_run or client is not None else get_client(asynchronous=True)
+    async with session as model:
+        for turn in range(1, max_turns + 1):
+            if abort_signal and abort_signal.is_set():
+                yield event_error("用户取消")
+                return
+            yield event_stream_start(turn)
+            if abort_signal and abort_signal.is_set():
+                yield event_error("用户取消")
+                return
 
-    调用方用法：
-        async for event in query_loop(messages):
-            handle(event)
+            # 逐块显示文字，按 index 拼接交错到达的工具调用。
+            text = []
+            calls = {}
+            stream = mock_api_call(turn) if dry_run else live_api_call(model, messages)
+            try:
+                async with aclosing(stream):
+                    async for chunk, fragments in stream:
+                        if abort_signal and abort_signal.is_set():
+                            yield event_error("用户取消")
+                            return
+                        if chunk:
+                            if not isinstance(chunk, str):
+                                raise ValueError("无效的文字增量")
+                            text.append(chunk)
+                            yield event_text(chunk)
+                        for index, call_id, name, args in fragments:
+                            call = calls.setdefault(index, {
+                                "id": "", "type": "function", "function": {"name": "", "arguments": ""},
+                            })
+                            call["id"] += call_id
+                            call["function"]["name"] += name
+                            call["function"]["arguments"] += args
+                if any(not call["id"] or not call["function"]["name"] for call in calls.values()):
+                    raise ValueError("工具调用不完整")
+            except Exception as exc:
+                message = str(exc)
+                yield event_error(message, withheld=any(k in message.lower() for k in ("max_tokens", "length")))
+                return
 
-    取消用法：
-        abort = asyncio.Event()
-        asyncio.create_task(query_loop(messages, abort))
-        abort.set()   # 任何时刻都可以取消
-    """
-    turn = 0
+            if abort_signal and abort_signal.is_set():
+                yield event_error("用户取消")
+                return
+            reply = {"role": "assistant", "content": "".join(text)}
+            if not calls:
+                messages.append(reply)
+                yield event_done(reply["content"])
+                return
 
-    while True:
-        # 检查取消信号（对应 AbortController + AbortSignal）
-        if abort_signal and abort_signal.is_set():
-            yield event_error("用户取消", withheld=False)
-            return
-
-        turn += 1
-        yield event_stream_start(turn)
-
-        # 调用模型（DRY_RUN 时用脚本响应，有 Key 时真实调用）
-        try:
-            if DRY_RUN:
-                response = await mock_api_call(messages)
-            else:
-                response = await client.chat.completions.create(
-                    model=MODEL,
-                    messages=messages,
-                    tools=TOOLS,
-                )
-        except Exception as e:
-            # 某些错误会被 withheld，等待上层决定是否恢复
-            # 例如 max_output_tokens 错误会触发 token 升级重试
-            yield event_error(str(e), withheld="max_tokens" in str(e).lower())
-            return
-
-        reply = response.choices[0].message
-
-        # 有文字输出 → yield 给 UI 显示
-        if reply.content:
-            yield event_text(reply.content)
-
-        # 没有工具调用 → 任务完成，退出循环
-        if not reply.tool_calls:
-            yield event_done(reply.content or "")
-            return
-
-        # 有工具调用 → 先把模型回复追加到历史
-        messages.append({
-            "role": "assistant",
-            "content": reply.content or "",
-            "tool_calls": [tc.model_dump() for tc in reply.tool_calls],
-        })
-
-        # 执行每个工具调用
-        for tc in reply.tool_calls:
-            args = json.loads(tc.function.arguments)
-            yield event_tool_use(tc.function.name, args, tc.id)
-
-            result = await run_bash_async(args.get("command", ""))
-            yield event_tool_result(tc.function.name, result, tc.id)
-
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": result,
-            })
-
-        # 继续循环，模型看到工具结果后决定下一步
+            # 整组写入历史，避免取消时留下没有对应结果的工具调用。
+            reply["tool_calls"] = [calls[i] for i in sorted(calls)]
+            results = []
+            for call in reply["tool_calls"]:
+                name = call["function"]["name"]
+                try:
+                    command = parse_command(call["function"])
+                    yield event_tool_use(name, {"command": command}, call["id"])
+                    if abort_signal and abort_signal.is_set():
+                        yield event_error("用户取消")
+                        return
+                    result = "[mock] hello" if dry_run else await run_bash_async(command, abort_signal)
+                except ValueError as exc:
+                    result = f"Error: {exc}"
+                if abort_signal and abort_signal.is_set():
+                    yield event_error("用户取消")
+                    return
+                results.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+                yield event_tool_result(name, result, call["id"])
+            messages.extend([reply, *results])
+    yield event_error("Max turns exceeded")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -284,7 +273,7 @@ async def render_events(event_stream: AsyncGenerator[dict, None]):
             print(f"\n  [第 {event['turn']} 轮] 调用模型...", flush=True)
 
         elif t == "text":
-            print(f"\nAssistant: {event['text']}", flush=True)
+            print(event["text"], end="", flush=True)
 
         elif t == "tool_use":
             print(f"\n  ⟳ 工具调用: {event['name']}({event['args']})", flush=True)
@@ -306,43 +295,34 @@ async def render_events(event_stream: AsyncGenerator[dict, None]):
 # ─────────────────────────────────────────────────────────────
 # REPL 入口
 # ─────────────────────────────────────────────────────────────
-async def main():
-    mode = "DRY_RUN（无需 API Key）" if DRY_RUN else "真实 API"
+def main():
+    args = cli_options()
+    dry_run = args.mock or not api_key()
+    mode = "DRY_RUN（无需 API Key）" if dry_run else "真实 API"
     print(f"Layer 8 — Async Generator 流式架构演示  [{mode}]  (输入 exit 退出)\n")
-    if DRY_RUN:
-        print("提示：没有检测到 DEEPSEEK_API_KEY，自动进入 DRY_RUN 模式。")
-        print("      输入任意内容，观察完整的事件序列：stream_request_start → text → tool_use → tool_result → done\n")
-    else:
-        print("提示：试试 '列出当前目录文件，然后告诉我有几个 .py 文件'\n")
-
     messages = []
-    abort = asyncio.Event()
-
+    # 在事件循环之外读取输入。No pending input thread when a turn is cancelled.
     while True:
         try:
-            user_input = input("You: ").strip()
+            prompt = "echo hello" if args.non_interactive else input("You: ").strip()
+            if prompt in ("exit", "quit"):
+                break
+            if not prompt:
+                continue
+            messages.append({"role": "user", "content": prompt})
+            asyncio.run(render_events(query_loop(messages, dry_run=dry_run)))
+            if args.non_interactive:
+                break
         except (KeyboardInterrupt, EOFError):
-            abort.set()
             break
-        if user_input in ("exit", "quit"):
-            break
-        if not user_input:
-            continue
-
-        messages.append({"role": "user", "content": user_input})
-
-        # 启动 generator，消费事件流
-        stream = query_loop(messages, abort_signal=abort)
-        await render_events(stream)
-
-        # 把最终文字追加到历史（供下一轮使用）
-        if messages and messages[-1]["role"] == "tool":
-            pass   # 已经在循环里追加了
-        print()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    configure_output()
+    try:
+        main()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 # ═══════════════════════════════════════════════════════════

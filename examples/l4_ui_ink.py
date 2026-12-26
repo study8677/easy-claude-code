@@ -32,10 +32,17 @@ Layer 4 — UI 层（Ink/React）
   4. 先开 `bootstrap/state.ts` 和 `screens/REPL.tsx`
 """
 
+import argparse
 import sys
-import time
 import threading
-from dataclasses import dataclass, field
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields
+
+try:
+    from examples._terminal import configure_output, use_color
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _terminal import configure_output, use_color
 
 # ─────────────────────────────────────────────
 # 应用状态（对应 AppState.tsx）
@@ -48,6 +55,7 @@ class UIState:
     spinner_frame: int = 0
     cost_usd: float = 0.0
     status: str = "idle"              # idle | thinking | running_tool | done
+    no_color: bool = False
 
 
 # ─────────────────────────────────────────────
@@ -64,10 +72,6 @@ class Color:
     WHITE  = "\033[37m"
     GRAY   = "\033[90m"
 
-def c(color: str, text: str) -> str:
-    return f"{color}{text}{Color.RESET}"
-
-
 # ─────────────────────────────────────────────
 # Spinner 组件（对应 components/Spinner.tsx）
 # Ink 里的 spinner 就是一个每 80ms 更新一帧的组件
@@ -75,7 +79,7 @@ def c(color: str, text: str) -> str:
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 def Spinner(frame: int) -> str:
-    return c(Color.YELLOW, SPINNER_FRAMES[frame % len(SPINNER_FRAMES)])
+    return SPINNER_FRAMES[frame % len(SPINNER_FRAMES)]
 
 
 # ─────────────────────────────────────────────
@@ -85,18 +89,15 @@ def Spinner(frame: int) -> str:
 # Ink 的 React reconciler 负责计算 diff，只更新变化的部分。
 # 这里我们用"清屏+重绘"模拟，效果等价。
 # ─────────────────────────────────────────────
-def render(state: UIState):
-    """
-    UI = f(state)
-    每次调用都完整重绘终端，不保留任何本地 UI 状态。
-    """
-    # 移动光标到顶部，清屏（对应 Ink 的完整重渲染）
-    sys.stdout.write("\033[H\033[J")
-    sys.stdout.flush()
+def format_ui(state: UIState, color: bool = False) -> str:
+    """UI = f(state)。构建完整一帧，不写终端。"""
+    def c(style: str, text: str) -> str:
+        return f"{style}{text}{Color.RESET}" if color else text
 
+    lines = []
     # ── 标题栏 ──────────────────────────────────────
-    print(c(Color.BOLD, "  Claude Code  ") + c(Color.GRAY, "Layer 4 · UI 演示"))
-    print(c(Color.GRAY, "  " + "─" * 50))
+    lines.append(c(Color.BOLD, "  Claude Code  ") + c(Color.GRAY, "Layer 4 · UI 演示"))
+    lines.append(c(Color.GRAY, "  " + "─" * 50))
 
     # ── MessageList（对应 components/MessageList.tsx）──
     recent = state.messages[-8:]          # 只显示最近 8 条
@@ -112,26 +113,47 @@ def render(state: UIState):
         else:
             prefix = c(Color.GRAY, "  tool ")
             text = c(Color.GRAY, content[:80])
-        print(f"{prefix}  {text}")
+        lines.append(f"{prefix}  {text}")
 
-    print()
+    lines.append("")
 
     # ── ToolProgressLine（对应 components/AgentProgressLine.tsx）──
     if state.active_tool:
         spinner = Spinner(state.spinner_frame)
         tool_text = c(Color.YELLOW, f"运行中: {state.active_tool}")
-        print(f"  {spinner}  {tool_text}")
+        lines.append(f"  {spinner}  {tool_text}")
     elif state.status == "thinking":
         spinner = Spinner(state.spinner_frame)
-        print(f"  {spinner}  {c(Color.BLUE, '思考中...')}")
+        lines.append(f"  {spinner}  {c(Color.BLUE, '思考中...')}")
     elif state.status == "done":
-        print(f"  {c(Color.GREEN, '✓')}  {c(Color.GRAY, '任务完成')}")
+        lines.append(f"  {c(Color.GREEN, '✓')}  {c(Color.GRAY, '任务完成')}")
 
     # ── 状态栏（对应 components/StatusBar.tsx）─────────
-    print()
+    lines.append("")
     cost_str = c(Color.GRAY, f"  费用: ${state.cost_usd:.4f}")
     msg_count = c(Color.GRAY, f"  消息: {len(state.messages)}")
-    print(f"{cost_str}  {msg_count}")
+    lines.append(f"{cost_str}  {msg_count}")
+
+
+    return "\n".join(lines) + "\n"
+
+
+# 状态更新和整帧输出共用一把锁。Serialize writes as well as state changes.
+_lock = threading.Lock()
+
+
+def _draw(state: UIState, stream):
+    color = not state.no_color and use_color(stream)
+    frame = format_ui(state, color)
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    frame = frame.encode(encoding, errors="replace").decode(encoding)
+    stream.write(("\033[H\033[J" if color else "") + frame)
+    stream.flush()
+
+
+def render(state: UIState, stream=None):
+    with _lock:
+        _draw(state, stream or sys.stdout)
 
 
 # ─────────────────────────────────────────────
@@ -139,9 +161,13 @@ def render(state: UIState):
 # 每次更新状态后立即重渲染
 # ─────────────────────────────────────────────
 def update(state: UIState, **kwargs) -> UIState:
-    for k, v in kwargs.items():
-        setattr(state, k, v)
-    render(state)
+    unknown = kwargs.keys() - {f.name for f in fields(state)}
+    if unknown:
+        raise ValueError(f"未知 UI 属性: {unknown}")
+    with _lock:
+        for key, value in kwargs.items():
+            setattr(state, key, value)
+        _draw(state, sys.stdout)
     return state
 
 
@@ -149,48 +175,56 @@ def update(state: UIState, **kwargs) -> UIState:
 # 动画：Spinner 在后台线程更新帧（对应 Ink 的定时器）
 # ─────────────────────────────────────────────
 def start_spinner(state: UIState, stop_event: threading.Event):
-    while not stop_event.is_set():
-        state.spinner_frame += 1
-        render(state)
-        time.sleep(0.08)
+    while not stop_event.wait(0.08):
+        with _lock:
+            state.spinner_frame += 1
+            _draw(state, sys.stdout)
+
+
+@contextmanager
+def spinner(state: UIState):
+    stop = threading.Event()
+    thread = threading.Thread(target=start_spinner, args=(state, stop))
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
 
 
 # ─────────────────────────────────────────────
 # 演示：模拟一次完整的 Agent 交互流程
 # ─────────────────────────────────────────────
-def demo():
-    state = UIState()
+def demo(fast: bool = False, no_color: bool = False):
+    def pause(seconds):
+        if not fast:
+            time.sleep(seconds)
+
+    state = UIState(no_color=no_color)
     render(state)
-    time.sleep(0.5)
+    pause(0.5)
 
     # 1. 用户发送消息
     state = update(state,
         messages=[{"role": "user", "content": "帮我列出当前目录的文件"}],
         status="thinking"
     )
-    time.sleep(0.3)
+    pause(0.3)
 
     # 2. 模型开始思考 + spinner 动画
-    stop = threading.Event()
-    t = threading.Thread(target=start_spinner, args=(state, stop), daemon=True)
-    t.start()
-    time.sleep(1.2)
+    with spinner(state):
+        pause(1.2)
 
     # 3. 模型决定调用 bash 工具
-    stop.set()
-    t.join()
     state = update(state,
         status="running_tool",
         active_tool="bash: ls -la",
     )
-    stop = threading.Event()
-    t = threading.Thread(target=start_spinner, args=(state, stop), daemon=True)
-    t.start()
-    time.sleep(1.0)
+    with spinner(state):
+        pause(1.0)
 
     # 4. 工具执行完成，追加结果
-    stop.set()
-    t.join()
     state = update(state,
         messages=state.messages + [
             {"role": "tool", "content": "README.MD  PHILOSOPHY.MD  examples/..."},
@@ -198,7 +232,7 @@ def demo():
         active_tool=None,
         cost_usd=0.0003,
     )
-    time.sleep(0.5)
+    pause(0.5)
 
     # 5. 模型给出最终回答
     state = update(state,
@@ -208,13 +242,18 @@ def demo():
         status="done",
         cost_usd=0.0007,
     )
-    time.sleep(2)
+    pause(2)
     print()
 
 
 if __name__ == "__main__":
+    configure_output()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--no-color", action="store_true")
+    args = parser.parse_args()
     try:
-        demo()
+        demo(args.fast, args.no_color)
     except KeyboardInterrupt:
         print()
 

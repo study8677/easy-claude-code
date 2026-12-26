@@ -13,7 +13,7 @@ Layer 9 — Context Window 管理 & Auto-Compact
 
   1. Token 预算监控
      每次 API 调用后检查：已用 token / 窗口上限。
-     超过阈值（默认 90%）触发 auto-compact。
+     达到阈值（默认 85%）触发 auto-compact。
 
   2. Auto-Compact（自动压缩）
      调用模型对当前历史生成一段摘要，
@@ -41,23 +41,31 @@ Layer 9 — Context Window 管理 & Auto-Compact
   4. 先开 `constants/prompts.ts` 和 `utils/context.ts`
 """
 
-import os
+import argparse
+import datetime
 import json
+import sys
+
+try:
+    from examples._terminal import configure_output, use_color
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _terminal import configure_output, use_color
+
 
 # ─────────────────────────────────────────────────────────────
 # Token 估算（真实代码用 tiktoken / Claude 的计数 API）
-# 这里用"4 字符 = 1 token"的粗略估算做演示
+# 粗略估算：4 个 ASCII 字符或约 2/3 个中文字符为 1 token
 # ─────────────────────────────────────────────────────────────
 def estimate_tokens(messages: list) -> int:
     total = 0
     for msg in messages:
-        content = msg.get("content", "")
-        if isinstance(content, str):
-            total += len(content) // 4
-        elif isinstance(content, list):
-            for block in content:
-                if isinstance(block, dict):
-                    total += len(str(block)) // 4
+        content = msg.get("content") or ""
+        if not isinstance(content, str):
+            content = json.dumps(content, ensure_ascii=False)
+        if msg.get("tool_calls"):
+            content += json.dumps(msg["tool_calls"], ensure_ascii=False)
+        units = sum(1 if c.isascii() else 6 for c in content)
+        total += (units + 3) // 4
     return total
 
 
@@ -80,7 +88,7 @@ CONTEXT_WINDOWS = {
     "deepseek-reasoner": 128_000,
 }
 
-COMPACT_THRESHOLD = 0.85    # 使用超过 85% 时触发 auto-compact
+COMPACT_THRESHOLD = 0.85    # 使用达到 85% 时触发 auto-compact
 OUTPUT_RESERVE   = 8_000    # 为模型输出预留的 token（不算在历史里）
 
 
@@ -93,7 +101,7 @@ class ContextWindowManager:
     def __init__(self, model: str = "deepseek-chat"):
         self.model = model
         self.window_size = CONTEXT_WINDOWS.get(model, 64_000)
-        self.usable = self.window_size - OUTPUT_RESERVE
+        self.usable = max(1, self.window_size - OUTPUT_RESERVE)
 
     def usage_ratio(self, messages: list) -> float:
         """当前历史占可用窗口的比例"""
@@ -103,17 +111,18 @@ class ContextWindowManager:
     def should_compact(self, messages: list) -> bool:
         return self.usage_ratio(messages) >= COMPACT_THRESHOLD
 
-    def status(self, messages: list) -> str:
+    def status(self, messages: list, no_color: bool = False) -> str:
         used = estimate_tokens(messages)
-        ratio = self.usage_ratio(messages)
+        ratio = used / self.usable
         bar_len = 30
-        filled = int(bar_len * ratio)
-        bar = "█" * filled + "░" * (bar_len - filled)
-        color = "\033[31m" if ratio > 0.85 else "\033[33m" if ratio > 0.6 else "\033[32m"
-        return (
-            f"  Context: [{color}{bar}\033[0m] "
-            f"{ratio:.0%}  ({used:,} / {self.usable:,} tokens)"
-        )
+        filled = min(bar_len, int(bar_len * ratio))
+        utf8 = (sys.stdout.encoding or "").lower().replace("_", "-") in {"utf-8", "utf8"}
+        solid, empty = ("█", "░") if utf8 else ("#", "-")
+        bar = solid * filled + empty * (bar_len - filled)
+        if not no_color and use_color(sys.stdout):
+            color = 31 if ratio >= COMPACT_THRESHOLD else 33 if ratio > 0.6 else 32
+            bar = f"\033[{color}m{bar}\033[0m"
+        return f"  Context: [{bar}] {ratio:.0%}  ({used:,} / {self.usable:,} tokens)"
 
 
 # ─────────────────────────────────────────────────────────────
@@ -138,8 +147,12 @@ def compact_messages(messages: list) -> tuple[list, str]:
     system_messages = [m for m in messages if m["role"] == "system"]
     conversation = [m for m in messages if m["role"] != "system"]
 
-    if len(conversation) < 4:
+    # 只在 user 边界切分，保留最近两轮完整的工具调用和所有结果。
+    turns = [i for i, msg in enumerate(conversation) if msg["role"] == "user"]
+    if len(conversation) <= 6 or len(turns) < 3 or turns[-2] <= 2:
         return messages, "(消息太少，无需压缩)"
+    split = turns[-2]
+    conversation, recent = conversation[:split], conversation[split:]
 
     # 生成摘要（真实版本调用模型；这里用规则版）
     user_count = sum(1 for m in conversation if m["role"] == "user")
@@ -158,9 +171,8 @@ def compact_messages(messages: list) -> tuple[list, str]:
     )
 
     # 压缩后的消息：系统消息 + 一条摘要消息 + 最近 2 轮（保持连贯性）
-    recent = conversation[-4:] if len(conversation) > 4 else conversation
     compacted = system_messages + [
-        {"role": "user", "content": summary},    # 替换全部历史
+        {"role": "user", "content": summary},    # 替换早期历史
         {"role": "assistant", "content": "好的，我已经了解之前的对话内容。"},
     ] + recent
 
@@ -222,7 +234,10 @@ def build_full_system_prompt(username: str = "user", cwd: str = ".", date: str =
 # 演示
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    import datetime
+    configure_output()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-color", action="store_true")
+    args = parser.parse_args()
 
     print("═══ Layer 9：Context Window 管理演示 ═══\n")
 
@@ -240,17 +255,17 @@ if __name__ == "__main__":
 
     for i in range(1, 12):
         add_exchange(
-            f"任务 {i}: 请帮我分析这个函数的性能瓶颈，" + "x" * (400 * i),
-            f"分析结果 {i}: 该函数的主要瓶颈在于..." + "y" * (300 * i),
+            f"任务 {i}: 请帮我分析这个函数的性能瓶颈，" + "x" * (2400 * i),
+            f"分析结果 {i}: 该函数的主要瓶颈在于..." + "y" * (1800 * i),
         )
-        print(mgr.status(messages))
+        print(mgr.status(messages, args.no_color))
         if mgr.should_compact(messages):
             print(f"\n  ⚡ 触发 Auto-Compact！（使用率 {mgr.usage_ratio(messages):.0%}）")
             before_count = len(messages)
             messages, summary = compact_messages(messages)
             print(f"  压缩：{before_count} 条 → {len(messages)} 条消息")
             print(f"  摘要预览：{summary[:100]}...")
-            print(mgr.status(messages))
+            print(mgr.status(messages, args.no_color))
             print()
             break
 
@@ -263,7 +278,7 @@ if __name__ == "__main__":
     print(f"静态部分（可跨用户缓存）: ~{static_tokens} tokens")
 
     today = datetime.date.today().strftime("%Y-%m-%d")
-    dynamic = build_dynamic_prompt(username="alice", cwd="/Users/alice/project", date=today)
+    dynamic = build_dynamic_prompt(username="alice", cwd="project", date=today)
     dynamic_tokens = estimate_tokens([{"role": "system", "content": dynamic}])
     print(f"动态部分（每次重算）    : ~{dynamic_tokens} tokens")
 

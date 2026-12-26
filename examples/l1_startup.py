@@ -25,22 +25,22 @@ Layer 1 — 启动与入口
   4. 先开 `main.tsx` 和 `setup.ts`
 """
 
-import sys
-import os
+import argparse
 import json
-import uuid
+import os
+import sys
 import time
+import uuid
 from pathlib import Path
+
 
 # ─────────────────────────────────────────────
 # 1. 性能检查点（对应 headlessProfiler.ts）
 #    Claude Code 在每个启动阶段都打一个时间戳，
 #    方便分析"首次渲染"到底卡在哪一步。
 # ─────────────────────────────────────────────
-_t0 = time.monotonic()
-
-def checkpoint(name: str):
-    elapsed = (time.monotonic() - _t0) * 1000
+def checkpoint(name: str, start: float):
+    elapsed = (time.monotonic() - start) * 1000
     print(f"  [checkpoint] {name:30s} +{elapsed:.1f}ms")
 
 
@@ -49,38 +49,46 @@ def checkpoint(name: str):
 #    读取 ~/.myagent/config.json，获取工作目录、权限模式等。
 #    文件不存在时使用默认值——Claude Code 同样如此。
 # ─────────────────────────────────────────────
-def load_config() -> dict:
-    config_path = Path.home() / ".myagent" / "config.json"
-    if config_path.exists():
-        return json.loads(config_path.read_text())
-    # 默认配置，对应 Claude Code 首次运行时的初始状态
-    return {
-        "permission_mode": "default",   # default | acceptEdits | bypassPermissions
-        "cwd": str(Path.cwd()),
-        "model": "deepseek-chat",
-    }
+def load_config(config_path: Path | None = None) -> dict:
+    defaults = {"permission_mode": "default", "cwd": str(Path.cwd()), "model": "deepseek-chat"}
+    path = Path(config_path) if config_path is not None else Path.home() / ".myagent" / "config.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(settings, dict):
+            raise ValueError("配置必须是 JSON 对象")
+        for key in defaults:
+            value = settings.get(key)
+            if isinstance(value, str) and value.strip() and "\0" not in value:
+                if key != "permission_mode" or value in {"default", "acceptEdits", "bypassPermissions"}:
+                    defaults[key] = value
+    except FileNotFoundError:
+        pass  # 首次运行
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"  [警告] 无法读取配置，使用默认值: {exc}", file=sys.stderr)
+    return defaults
 
 
 # ─────────────────────────────────────────────
 # 3. 环境初始化（对应 setup.ts 的 setup() 函数）
-#    验证工作目录存在，生成 session_id，注入环境变量。
+#    验证工作目录存在，生成 session_id，读取环境变量。
 # ─────────────────────────────────────────────
-def setup(config: dict) -> str:
-    checkpoint("setup_start")
+def setup(config: dict, start: float | None = None) -> str:
+    if start is None:
+        start = time.monotonic()
+    checkpoint("setup_start", start)
 
-    cwd = Path(config["cwd"])
-    assert cwd.exists(), f"工作目录不存在: {cwd}"
+    cwd = config.get("cwd")
+    if not isinstance(cwd, (str, Path)) or not cwd or not Path(cwd).is_dir():
+        raise ValueError(f"工作目录不存在或不是目录: {cwd}")
 
     # 每次启动生成唯一 session_id，用于日志追踪和费用统计
     session_id = str(uuid.uuid4())[:8]
-    os.environ["AGENT_SESSION_ID"] = session_id
-    os.environ["AGENT_CWD"] = str(cwd)
 
-    api_key = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+    api_key = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY")
     if not api_key:
-        print("  [警告] 未检测到 API Key，请设置 DEEPSEEK_API_KEY 或 ANTHROPIC_API_KEY")
+        print("  [警告] 未检测到 API Key，请设置 DEEPSEEK_API_KEY 或 OPENAI_API_KEY")
 
-    checkpoint("setup_done")
+    checkpoint("setup_done", start)
     return session_id
 
 
@@ -114,7 +122,7 @@ def run_non_interactive(prompt: str):
     """非交互模式：执行一个任务后退出，对应 claude --print '...' """
     print(f"\n[模式] 非交互 — 执行: {prompt}")
     print("Assistant: (处理完毕，退出)")
-    sys.exit(0)
+    return 0
 
 
 def run_server_mode(port: int = 8080):
@@ -123,33 +131,46 @@ def run_server_mode(port: int = 8080):
     print("(真实实现在 claudecode_src/src/server/ 目录下)")
 
 
-def main():
-    checkpoint("main_entry")     # 对应 profileCheckpoint('main_tsx_entry')
+def main(argv: list[str] | None = None) -> int:
+    start = time.monotonic()
+    parser = argparse.ArgumentParser(description="Layer 1 — 启动与入口")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--print", dest="task", nargs="+", metavar="TEXT")
+    parser.add_argument("--port", type=int, help="serve 模式的端口")
+    parser.add_argument("prompt", nargs="*", help="初始提示或 serve")
+    args = parser.parse_args(argv)
+    if args.port is not None and (args.prompt != ["serve"] or not 1 <= args.port <= 65535):
+        parser.error("serve --port 需要 1 到 65535 的端口号")
+    if args.task and (args.prompt or not " ".join(args.task).strip()):
+        parser.error("--print 需要非空任务")
 
-    config = load_config()
-    session_id = setup(config)
-
-    checkpoint("ready")
+    checkpoint("main_entry", start)
+    config = load_config(args.config)
+    try:
+        session_id = setup(config, start)
+    except ValueError as exc:
+        parser.error(str(exc))
+    checkpoint("ready", start)
     print(f"\n会话 {session_id} 已在 {config['cwd']} 启动")
     print(f"权限模式: {config['permission_mode']}  模型: {config['model']}\n")
 
     # ── 根据参数分流（对应 main.tsx 的 commander 解析）──
-    args = sys.argv[1:]
-
-    if "--print" in args:
-        idx = args.index("--print")
-        prompt = args[idx + 1] if idx + 1 < len(args) else ""
-        run_non_interactive(prompt)
-
-    elif "serve" in args:
-        run_server_mode()
-
+    if args.task:
+        return run_non_interactive(" ".join(args.task))
+    if args.prompt == ["serve"]:
+        run_server_mode(args.port or 8080)
     else:
-        initial = " ".join(args) if args else None
-        run_interactive_repl(initial)
+        run_interactive_repl(" ".join(args.prompt) or None)
+    return 0
 
 
 if __name__ == "__main__":
+    if __package__:
+        from ._terminal import configure_output
+    else:
+        from _terminal import configure_output
+
+    configure_output()
     main()
 
 

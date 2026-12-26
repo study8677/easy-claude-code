@@ -32,11 +32,12 @@ Layer 5 — 状态管理 & 斜杠命令
   4. 先开 `history.ts`、`commands/` 和 `screens/REPL.tsx`
 """
 
+from collections import deque
+from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Callable
-import json
-import os
-from pathlib import Path
+from threading import RLock
+
 
 # ─────────────────────────────────────────────
 # 1. 不可变状态（对应 AppState.tsx）
@@ -61,36 +62,39 @@ class AppState:
 # 也让"撤销""会话回放"等功能成为可能。
 # ─────────────────────────────────────────────
 class AppStateStore:
-    def __init__(self, initial: AppState, on_change: Callable | None = None):
-        self._state = initial
+    def __init__(self, initial: AppState, on_change: Callable | None = None, max_history: int = 100):
+        self._lock = RLock()
+        self._state = deepcopy(initial)
         self._on_change = on_change
-        self._history: list[AppState] = [initial]   # 支持 undo
+        self._history: deque[AppState] = deque(maxlen=max_history)  # 只保存可撤销的旧状态
 
     def get(self) -> AppState:
-        return self._state
+        # frozen=True 不能冻结嵌套的消息字典。Copy at the store boundary.
+        with self._lock:
+            return deepcopy(self._state)
+
+    def _apply(self, new: AppState):
+        old = self._state
+        self._state = deepcopy(new)
+        if self._on_change:
+            self._on_change(deepcopy(old), self.get())
 
     def set(self, updater: Callable[[AppState], AppState]):
-        """
-        对应 store.ts 的 setState(fn)。
-        传入一个函数 old_state -> new_state，而不是直接传新值。
-        这样调用方拿到的是最新状态，避免并发更新丢失。
-        """
-        old = self._state
-        new = updater(old)
-        if old is new:
-            return   # 没变化，不触发 on_change
-        self._state = new
-        self._history.append(new)
-        if self._on_change:
-            self._on_change(old, new)
+        """对应 store.ts 的 setState(fn)，在同一把锁下读取并更新。"""
+        with self._lock:
+            new = updater(self.get())
+            if new == self._state:
+                return
+            self._history.append(self._state)
+            self._apply(new)
 
     def undo(self) -> bool:
-        """调试用：回退到上一个状态"""
-        if len(self._history) < 2:
-            return False
-        self._history.pop()
-        self._state = self._history[-1]
-        return True
+        """回退也要通知 UI 和持久化钩子。"""
+        with self._lock:
+            if not self._history:
+                return False
+            self._apply(self._history.pop())
+            return True
 
 
 # ─────────────────────────────────────────────
@@ -102,6 +106,12 @@ def on_change(old: AppState, new: AppState):
     if len(new.messages) > len(old.messages):
         latest = new.messages[-1]
         print(f"  [state] +消息 [{latest['role']}]: {str(latest['content'])[:50]}")
+    elif new.messages != old.messages:
+        print(f"  [state] 消息数: {len(old.messages)} → {len(new.messages)}")
+    if new.permission_mode != old.permission_mode:
+        print(f"  [state] 权限模式: {new.permission_mode}")
+    if new.is_thinking != old.is_thinking:
+        print(f"  [state] 思考中: {new.is_thinking}")
     if new.model != old.model:
         print(f"  [state] 模型切换: {old.model} → {new.model}")
     if new.cost_usd != old.cost_usd:
@@ -155,7 +165,7 @@ class SlashCommand:
 def cmd_clear(store: AppStateStore, _args: str) -> str:
     """对应 commands/clear.ts：清空消息历史，但保留配置"""
     count = len(store.get().messages)
-    store.set(lambda s: replace(s, messages=(), cost_usd=0.0))
+    store.set(lambda s: replace(s, messages=()))
     return f"已清空 {count} 条消息"
 
 def cmd_model(store: AppStateStore, args: str) -> str:
@@ -183,6 +193,8 @@ def cmd_compact(store: AppStateStore, _args: str) -> str:
     真实实现会调用模型生成摘要后替换历史；这里只做演示。
     """
     count = len(store.get().messages)
+    if not count:
+        return "没有需要压缩的消息"
     store.set(lambda s: replace(s,
         messages=({"role": "system", "content": f"[已压缩 {count} 条历史消息]"},)
     ))
@@ -205,8 +217,13 @@ def handle_input(text: str, store: AppStateStore) -> str | None:
     统一处理用户输入：斜杠命令 or 普通消息。
     对应 processUserInput.ts 的分流逻辑。
     """
+    text = text.strip()
+    if not text:
+        return None
     if text.startswith("/"):
         parts = text[1:].split(None, 1)
+        if not parts:
+            return cmd_help(store, "")
         name, args = parts[0], parts[1] if len(parts) > 1 else ""
         cmd = COMMANDS.get(name)
         if cmd:
@@ -222,6 +239,12 @@ def handle_input(text: str, store: AppStateStore) -> str | None:
 # 演示
 # ─────────────────────────────────────────────
 if __name__ == "__main__":
+    if __package__:
+        from ._terminal import configure_output
+    else:
+        from _terminal import configure_output
+
+    configure_output()
     print("Layer 5 — 状态管理 & 斜杠命令演示\n")
     print("试试：/help  /model claude-opus-4  /cost  /clear  普通消息  exit\n")
 
