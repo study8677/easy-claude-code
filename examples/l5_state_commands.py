@@ -85,11 +85,13 @@ class AppStateStore:
             self._on_change(old, new)
 
     def undo(self) -> bool:
-        """调试用：回退到上一个状态"""
+        """调试用：回退到上一个状态，并像 set 一样通知订阅者"""
         if len(self._history) < 2:
             return False
-        self._history.pop()
+        old = self._history.pop()
         self._state = self._history[-1]
+        if self._on_change:
+            self._on_change(old, self._state)
         return True
 
 
