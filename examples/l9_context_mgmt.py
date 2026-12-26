@@ -219,6 +219,43 @@ def build_full_system_prompt(username: str = "user", cwd: str = ".", date: str =
 
 
 # ─────────────────────────────────────────────────────────────
+# 演示：模拟消息增长，直到触发 Auto-Compact
+#
+# 合成数据的规模是刻意选的：第 i 轮约 (2000 + 1500) * i 字符，
+# 按"4 字符 = 1 token"估算，第 10 轮累计约 48K tokens，
+# 超过 deepseek-chat 的阈值 (64,000 - 8,000) * 85% = 47,600。
+# 只调整演示输入，不改窗口 / 预留 / 阈值配置。
+# ─────────────────────────────────────────────────────────────
+DEMO_ROUNDS     = 11
+DEMO_USER_CHARS = 2_000   # 第 i 轮用户消息填充 DEMO_USER_CHARS * i 个字符
+DEMO_ASST_CHARS = 1_500   # 第 i 轮助手消息填充 DEMO_ASST_CHARS * i 个字符
+
+
+def run_growth_demo(mgr: ContextWindowManager, rounds: int = DEMO_ROUNDS) -> list:
+    """模拟对话逐轮增长；首次达到阈值时执行 compact 并打印前后用量。返回最终消息列表。"""
+    messages = []
+    for i in range(1, rounds + 1):
+        messages.append({"role": "user",
+                         "content": f"任务 {i}: 请帮我分析这个函数的性能瓶颈，" + "x" * (DEMO_USER_CHARS * i)})
+        messages.append({"role": "assistant",
+                         "content": f"分析结果 {i}: 该函数的主要瓶颈在于..." + "y" * (DEMO_ASST_CHARS * i)})
+        print(mgr.status(messages))
+        if mgr.should_compact(messages):
+            before_tokens = estimate_tokens(messages)
+            print(f"\n  ⚡ 触发 Auto-Compact！（第 {i} 轮，使用率 {mgr.usage_ratio(messages):.0%}）")
+            before_count = len(messages)
+            messages, summary = compact_messages(messages)
+            after_tokens = estimate_tokens(messages)
+            print(f"  压缩：{before_count} 条 → {len(messages)} 条消息")
+            print(f"  估算用量：{before_tokens:,} → {after_tokens:,} tokens")
+            print(f"  摘要预览：{summary[:100]}...")
+            print(mgr.status(messages))
+            print()
+            break
+    return messages
+
+
+# ─────────────────────────────────────────────────────────────
 # 演示
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":
@@ -227,32 +264,12 @@ if __name__ == "__main__":
     print("═══ Layer 9：Context Window 管理演示 ═══\n")
 
     mgr = ContextWindowManager(model="deepseek-chat")
-    messages = []
-
     print(f"模型: {mgr.model}  窗口: {mgr.window_size:,} tokens\n")
 
     # ── Part 1：模拟消息增长 ──────────────────────────────────
     print("── 模拟消息增长 ──\n")
 
-    def add_exchange(user: str, assistant: str):
-        messages.append({"role": "user", "content": user})
-        messages.append({"role": "assistant", "content": assistant})
-
-    for i in range(1, 12):
-        add_exchange(
-            f"任务 {i}: 请帮我分析这个函数的性能瓶颈，" + "x" * (400 * i),
-            f"分析结果 {i}: 该函数的主要瓶颈在于..." + "y" * (300 * i),
-        )
-        print(mgr.status(messages))
-        if mgr.should_compact(messages):
-            print(f"\n  ⚡ 触发 Auto-Compact！（使用率 {mgr.usage_ratio(messages):.0%}）")
-            before_count = len(messages)
-            messages, summary = compact_messages(messages)
-            print(f"  压缩：{before_count} 条 → {len(messages)} 条消息")
-            print(f"  摘要预览：{summary[:100]}...")
-            print(mgr.status(messages))
-            print()
-            break
+    run_growth_demo(mgr)
 
     print()
 
