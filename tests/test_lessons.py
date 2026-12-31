@@ -133,7 +133,9 @@ class StoreTests(unittest.TestCase):
             with self.subTest(max_history=capacity):
                 changes = []
                 store = state.AppStateStore(
-                    a, on_change=lambda old, new: changes.append((old, new)), max_history=capacity
+                    a,
+                    on_change=lambda old, new, log=changes: log.append((old, new)),
+                    max_history=capacity,
                 )
                 for snapshot in (b, c, d):
                     store.set(lambda _, new=snapshot: new)
