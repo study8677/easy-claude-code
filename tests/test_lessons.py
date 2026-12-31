@@ -167,6 +167,37 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(store.undo())
         self.assertEqual(store.get(), before)
 
+    def test_model_selection_avoids_redundant_undo_entries(self):
+        change = Mock()
+        state_a = state.AppState(model="model-a")
+        state_b = replace(state_a, model="model-b")
+        store = state.AppStateStore(state_a, change)
+
+        self.assertEqual(state.cmd_model(store, "model-a"), "已切换到: model-a")
+        self.assertEqual(state.handle_input("/model model-a", store), "已切换到: model-a")
+        for blank in ("", "   ", "\t\n"):
+            self.assertEqual(state.cmd_model(store, blank), "当前模型: model-a")
+        self.assertEqual(state.handle_input("/model   ", store), "当前模型: model-a")
+        change.assert_not_called()
+        self.assertFalse(store.undo())
+
+        self.assertEqual(state.cmd_model(store, "  model-b  "), "已切换到: model-b")
+        self.assertEqual(store.get(), state_b)
+        change.assert_called_once_with(state_a, state_b)
+
+        self.assertEqual(state.cmd_model(store, "model-b"), "已切换到: model-b")
+        self.assertEqual(state.handle_input("/model   model-b  ", store), "已切换到: model-b")
+        self.assertEqual(change.call_count, 1)
+        self.assertEqual(store.get(), state_b)
+
+        self.assertTrue(store.undo())
+        self.assertEqual(store.get(), state_a)
+        self.assertEqual(change.call_count, 2)
+        change.assert_called_with(state_b, state_a)
+        self.assertFalse(store.undo())
+        self.assertEqual(store.get(), state_a)
+        self.assertEqual(change.call_count, 2)
+
     def test_bounded_undo_history(self):
         a, b, c, d = [state.AppState(model=name) for name in "ABCD"]
         for capacity, restored in [(0, []), (1, [c]), (2, [c, b])]:
