@@ -189,6 +189,45 @@ class ToolTests(unittest.TestCase):
         self.assertIn("你好", registry[name].execute({"path": "demo"}))
         self.assertIn("demo", self.client.call_tool("list_directory", {}))
 
+    def test_mcp_rejects_invalid_ids_and_malformed_responses(self):
+        for invalid in [True, [], {}]:
+            request = {"id": invalid, "method": "tools/list"}
+            with self.subTest(request=request):
+                self.assertEqual(self.server.handle(request)["error"]["code"], -32600)
+        for response in [
+            {"jsonrpc": "2.0", "id": True, "result": {"tools": []}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}},
+            {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": " "}]}},
+            {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "demo", "inputSchema": []}]}},
+        ]:
+            with self.subTest(response=response), patch.object(self.server, "handle", return_value=response):
+                with self.assertRaises(RuntimeError):
+                    mcp.MockMCPClient(self.server).list_tools()
+        for result in [
+            {"content": [{"type": "text", "text": 0}]},
+            {"content": [{}]},
+            {"content": [{"type": "text", "text": "ok"}], "isError": 0},
+        ]:
+            with self.subTest(result=result), patch.object(self.client, "_call", return_value={"result": result}):
+                with self.assertRaises(RuntimeError):
+                    self.client.call_tool("demo", {})
+
+    def test_registry_rejects_duplicates_and_keeps_the_registered_name(self):
+        definitions = self.server._tool_schemas()
+        with patch.object(self.client, "list_tools", return_value=definitions):
+            registry = mcp.build_tool_registry(self.client)
+            tool = registry["mcp__mock-file-server__read_file"]
+            definitions[0]["name"] = "list_directory"
+            self.assertIn("你好", tool.execute({"path": "demo"}))
+            with self.assertRaisesRegex(ValueError, "重复工具"):
+                mcp.build_tool_registry(self.client)
+
+    def test_exported_schemas_do_not_mutate_dispatch_rules(self):
+        schema = next(s["function"] for s in tools.get_openai_schemas() if s["function"]["name"] == "read_file")
+        self.assertIsNot(schema["parameters"]["required"], tools.TOOL_REGISTRY["read_file"].schema["required"])
+        schema["parameters"]["required"].clear()
+        self.assertTrue(self.call("read_file", {}).startswith("Error"))
+
     def test_noninteractive_denial(self):
         with patch.object(sys, "stdin", Mock(isatty=lambda: False)), patch("builtins.input") as prompt:
             for name, args in [
@@ -319,11 +358,19 @@ class PermissionTests(unittest.TestCase):
             "cp evil /tmp/../etc/passwd",
             "cp evil /etc",
             "mv file /sys",
+            "mv --target-directory=/sys file",
+            "cp -t/etc file",
             "tee /proc/./version",
         ]:
             result = permissions.check_semantic_security(command)
             self.assertEqual(result.check_id, permissions.SecurityCheckId.DANGEROUS_REDIRECT, command)
         self.assertTrue(permissions.check_semantic_security("cp file /etc-backup").allowed)
+
+    def test_literal_rules_do_not_approve_unresolved_shell_expansions(self):
+        for command in ["npm $ACTION", 'npm "$ACTION"', 'npm "${ACTION}"', "npm *"]:
+            self.assertIs(self.rules.check_rules(command), False, command)
+        for command in ["npm test '$ACTION'", r"npm test \$ACTION", "npm test '*'"]:
+            self.assertIs(self.rules.check_rules(command), True, command)
 
     def test_compounds_rejected_before_prompt(self):
         with (

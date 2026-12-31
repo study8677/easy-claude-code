@@ -86,6 +86,7 @@ class SecurityResult:
 MAX_COMMAND = 8192
 # 锚定函数名和递归调用，避免在函数体中反复回溯。
 FORK_BOMB_PATTERN = r"^\s*(\w+|:)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&"
+PARAMETER_EXPANSION = re.compile(r"\$[\w{@*#?$!-]")
 DANGEROUS_ZSH_MODULES = {"zmodload", "sysread", "ztcp", "zsocket"}
 SENSITIVE_DIRS = ("/etc", "/sys", "/proc", "/dev")
 SENSITIVE_PREFIXES = tuple(d + "/" for d in SENSITIVE_DIRS)
@@ -105,6 +106,9 @@ def first_command(command: str) -> tuple[str, int | None]:
             escaped = True
         elif char == "`" or command.startswith("$(", i):
             return command[:i], SecurityCheckId.COMMAND_SUBSTITUTION_INJECT
+        elif char == "$" and PARAMETER_EXPANSION.match(command, i):
+            # 双引号内仍会展开变量，无法用字面量规则判断实际参数。
+            return command[:i], SecurityCheckId.SHELL_METACHARACTERS
         elif quote:
             if char == quote:
                 quote = ""
@@ -114,7 +118,7 @@ def first_command(command: str) -> tuple[str, int | None]:
             return command[:i], SecurityCheckId.HEREDOC_INJECTION
         elif char in "<>":
             return command[:i], SecurityCheckId.DANGEROUS_REDIRECT
-        elif char in ";&|(){}\n\r" or command.startswith(("$'", '$"'), i):
+        elif char in ";&|(){}*?[\n\r" or command.startswith(("$'", '$"'), i):
             return command[:i], SecurityCheckId.SHELL_METACHARACTERS
     return command, None
 
@@ -144,7 +148,7 @@ def check_semantic_security(command: str) -> SecurityResult:
         return SecurityResult(False, SecurityCheckId.FORK_BOMB, "fork bomb 模式")
     _, check_id = first_command(command)
     if check_id:
-        return SecurityResult(False, check_id, "不支持复合命令、重定向、命令替换、特殊引号或花括号展开")
+        return SecurityResult(False, check_id, "不支持复合命令、重定向、命令替换、特殊引号或 shell 展开")
     if any(unicodedata.category(c) in {"Cc", "Cf"} and c != "\t" for c in command):
         return SecurityResult(False, SecurityCheckId.OBFUSCATED_FLAGS, "控制字符或不可见字符")
 
@@ -156,10 +160,14 @@ def check_semantic_security(command: str) -> SecurityResult:
         return SecurityResult(False, SecurityCheckId.DANGEROUS_ZSH_MODULE, f"危险 ZSH 模块: {program}")
     if program == "rm" and any(arg.startswith(("/", "~", "$")) for arg in tokens[1:]):
         return SecurityResult(False, SecurityCheckId.DANGEROUS_RM, "删除敏感路径")
-    if program in {"cp", "mv", "tee", "dd"} and any(
-        is_sensitive_path(arg.removeprefix("of=")) for arg in tokens[1:]
-    ):
-        return SecurityResult(False, SecurityCheckId.DANGEROUS_REDIRECT, "写入系统目录")
+    if program in {"cp", "mv", "tee", "dd"}:
+        for arg in tokens[1:]:
+            if program in {"cp", "mv"}:
+                arg = arg.removeprefix("--target-directory=").removeprefix("-t")
+            elif program == "dd":
+                arg = arg.removeprefix("of=")
+            if is_sensitive_path(arg):
+                return SecurityResult(False, SecurityCheckId.DANGEROUS_REDIRECT, "写入系统目录")
     return SecurityResult(True)
 
 

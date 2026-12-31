@@ -33,6 +33,7 @@ import heapq
 import io
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 
 try:
@@ -69,6 +70,8 @@ class MockMCPServer:
         method = request.get("method")
         params = request.get("params", {})
         req_id = request.get("id")
+        if req_id is not None and type(req_id) not in (str, int):
+            return self._error(None, -32600, "Invalid request id")
         if not isinstance(method, str):
             return self._error(req_id, -32600, "Invalid method")
         if params is None:
@@ -177,12 +180,18 @@ class MockMCPClient:
         self.server_name = None
 
     def _call(self, method: str, params: dict | None = None) -> dict:
-        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method}
+        req_id = self._next_id
+        req = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             req["params"] = params
         self._next_id += 1
         response = self._server.handle(req)
-        if not isinstance(response, dict) or response.get("id") != req["id"] or response.get("jsonrpc") != "2.0":
+        if (
+            not isinstance(response, dict)
+            or type(response.get("id")) is not int
+            or response["id"] != req_id
+            or response.get("jsonrpc") != "2.0"
+        ):
             raise RuntimeError("Invalid JSON-RPC response")
         if "error" in response:
             raise RuntimeError(f"JSON-RPC error: {response['error']}")
@@ -194,7 +203,7 @@ class MockMCPClient:
         resp = self._call("initialize", {"protocolVersion": "2024-11-05",
                                           "clientInfo": {"name": "mock-claude-code", "version": "1.0"}})
         info = resp["result"].get("serverInfo")
-        if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not info["name"]:
+        if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not info["name"].strip():
             raise RuntimeError("Missing MCP server name")
         self.server_name = info["name"]
         return resp["result"]
@@ -204,7 +213,12 @@ class MockMCPClient:
         resp = self._call("tools/list")
         tools = resp["result"].get("tools")
         if not isinstance(tools, list) or any(
-            not isinstance(tool, dict) or not isinstance(tool.get("name"), str) for tool in tools
+            not isinstance(tool, dict)
+            or not isinstance(tool.get("name"), str)
+            or not tool["name"].strip()
+            or not isinstance(tool.get("inputSchema"), dict)
+            or tool["inputSchema"].get("type") != "object"
+            for tool in tools
         ):
             raise RuntimeError("Invalid tools/list result")
         return tools
@@ -214,9 +228,14 @@ class MockMCPClient:
         resp = self._call("tools/call", {"name": name, "arguments": arguments})
         result = resp["result"]
         content = result.get("content")
-        if not isinstance(content, list) or not all(isinstance(c, dict) for c in content):
+        if not isinstance(result.get("isError", False), bool) or not isinstance(content, list):
             raise RuntimeError("Invalid tools/call result")
-        text = "\n".join(str(c.get("text", "")) for c in content if c.get("type") == "text")
+        if any(
+            not isinstance(c, dict) or c.get("type") != "text" or not isinstance(c.get("text"), str)
+            for c in content
+        ):
+            raise RuntimeError("Invalid tools/call content")
+        text = "\n".join(c["text"] for c in content)
         if result.get("isError"):
             raise RuntimeError(text or "MCP tool error")
         return text
@@ -243,7 +262,7 @@ class MCPTool:
 
     def __init__(self, mcp_client: MockMCPClient, tool_def: dict):
         self._client = mcp_client
-        self._def = tool_def
+        self._def = deepcopy(tool_def)
         self.name = f"mcp__{mcp_client.server_name}__{tool_def['name']}"
 
     def schema(self) -> dict:
@@ -253,7 +272,7 @@ class MCPTool:
             "function": {
                 "name": self.name,
                 "description": self._def.get("description", ""),
-                "parameters": self._def.get("inputSchema", {"type": "object", "properties": {}}),
+                "parameters": deepcopy(self._def["inputSchema"]),
             }
         }
 

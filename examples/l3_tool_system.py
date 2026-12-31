@@ -25,6 +25,7 @@ Layer 3 — 工具系统
 """
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -210,7 +211,7 @@ def get_openai_schemas() -> list[dict]:
             "function": {
                 "name": t.name,
                 "description": t.description,
-                "parameters": t.schema,
+                "parameters": deepcopy(t.schema),
             },
         }
         for t in TOOL_REGISTRY.values()
