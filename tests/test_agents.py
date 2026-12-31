@@ -44,7 +44,7 @@ async def consume(messages, **kwargs):
 class CLITests(unittest.TestCase):
     def run_python(self, *args, stdin=None):
         result = subprocess.run(  # noqa: S603 - fixed local lesson filenames
-            [sys.executable, "-B", "-S", *args],
+            [sys.executable, "-E", "-B", "-S", "-X", "utf8", *args],
             cwd=ROOT,
             stdin=subprocess.DEVNULL if stdin is None else None,
             input=stdin,
@@ -52,7 +52,7 @@ class CLITests(unittest.TestCase):
             encoding="utf-8",
             timeout=10,
             check=False,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENAI_API_KEY": "", "DEEPSEEK_API_KEY": ""},
+            env={**os.environ, "OPENAI_API_KEY": "", "DEEPSEEK_API_KEY": ""},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(result.stderr, result.stderr)

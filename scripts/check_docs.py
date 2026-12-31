@@ -44,6 +44,15 @@ ANCHOR = re.compile(r"""<a\s+[^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.I
 
 def repo_files(root: Path) -> tuple[set[str], set[str]]:
     """Scan new docs too, but only allow links to files in the Git index."""
+    root = root.resolve()
+
+    def regular_file(path: Path) -> bool:
+        # Don't read through symlinks, including a replaced parent directory.
+        try:
+            return not path.is_symlink() and path.resolve(strict=True) == path and path.is_file()
+        except (OSError, RuntimeError):
+            return False
+
     git = shutil.which("git")
     if git and (root / ".git").exists():
 
@@ -51,7 +60,7 @@ def repo_files(root: Path) -> tuple[set[str], set[str]]:
             data = subprocess.check_output(  # noqa: S603 - fixed Git arguments
                 [git, "ls-files", "-z", *args], cwd=root
             )
-            return {p for p in data.decode("utf-8").split("\0") if p and (root / p).is_file()}
+            return {p for p in os.fsdecode(data).split("\0") if p and regular_file(root / p)}
 
         tracked = paths("--cached")
         return tracked, tracked | paths("--others", "--exclude-standard")
@@ -60,7 +69,10 @@ def repo_files(root: Path) -> tuple[set[str], set[str]]:
     files = set()
     for directory, dirs, names in os.walk(root):
         dirs[:] = [d for d in dirs if d not in {".git", "claudecode_src", ".venv", "node_modules"}]
-        files.update((Path(directory) / name).relative_to(root).as_posix() for name in names)
+        for name in names:
+            path = Path(directory) / name
+            if regular_file(path):
+                files.add(path.relative_to(root).as_posix())
     return files, files
 
 
@@ -178,7 +190,14 @@ def check_docs(root: Path = ROOT) -> list[str]:
     errors = []
     anchors = {}
     links = {}
-    docs = {p: (root / p).read_text(encoding="utf-8") for p in sorted(files) if p.lower().endswith(".md")}
+    docs = {}
+    for path in sorted(files):
+        if not path.lower().endswith(".md"):
+            continue
+        try:
+            docs[path] = (root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            errors.append(f"{path}: cannot read Markdown: {exc}")
     for path, text in docs.items():
         anchors[path], links[path] = parse_doc(path, text, errors)
         if path.startswith("docs/") and not path.startswith("docs/superpowers/"):
@@ -186,6 +205,8 @@ def check_docs(root: Path = ROOT) -> list[str]:
             pair = base.removesuffix(".en") + ".md" if base.endswith(".en") else base + ".en.md"
             if pair not in docs:
                 errors.append(f"{path}: missing bilingual counterpart {pair}")
+            elif path in tracked and pair not in tracked:
+                errors.append(f"{path}: untracked bilingual counterpart {pair}")
             elif path.endswith(".en.md"):
                 mismatch = set(LESSON.findall(text)) ^ set(LESSON.findall(docs[pair]))
                 if mismatch:
@@ -195,7 +216,11 @@ def check_docs(root: Path = ROOT) -> list[str]:
 
     for path, destinations in links.items():
         for number, dest in destinations:
-            parts = urlsplit(dest)
+            try:
+                parts = urlsplit(dest)
+            except ValueError:
+                errors.append(f"{path}:{number}: invalid URL {dest}")
+                continue
             if parts.scheme or parts.netloc:
                 continue
             target = path

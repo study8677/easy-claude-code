@@ -1,7 +1,12 @@
+import io
+import os
+import shutil
+import subprocess
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import smoke_examples
 from scripts.check_docs import check_docs
@@ -81,6 +86,41 @@ class DocsCheckTests(unittest.TestCase):
             ],
         )
 
+    def test_git_index_and_untracked_docs_are_checked_separately(self):
+        git = shutil.which("git")
+        if not git:
+            self.skipTest("Git unavailable")
+        self.write("docs/guide.md", "[draft](draft.md)")
+        # Never inherit the calling checkout's Git directory or index.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        with patch.dict(os.environ, env, clear=True):
+            for args in (["init", "-q"], ["add", "--", "docs", "README.MD", "README_EN.MD", "examples"]):
+                subprocess.run([git, *args], cwd=self.root, check=True)  # noqa: S603 - local fixture only
+            self.write("docs/guide.en.md")
+            self.write("docs/draft.md", "[bad](absent.md)")
+            self.write("docs/draft.en.md")
+            errors = check_docs(self.root)
+        self.assertIn("docs/guide.md:1: broken or untracked link draft.md", errors)
+        self.assertIn("docs/draft.md:1: broken or untracked link absent.md", errors)
+        self.assertIn("docs/guide.md: untracked bilingual counterpart docs/guide.en.md", errors)
+
+    def test_bad_input_does_not_hide_other_doc_errors(self):
+        (self.root / "invalid.md").write_bytes(b"\xff")
+        self.write("links.md", "[bad](https://[invalid)\n[missing](absent.md)")
+        errors = check_docs(self.root)
+        self.assertTrue(any(e.startswith("invalid.md:") for e in errors))
+        self.assertIn("links.md:1: invalid URL https://[invalid", errors)
+        self.assertIn("links.md:2: broken or untracked link absent.md", errors)
+
+    def test_archive_does_not_read_symlinked_markdown(self):
+        self.write("claudecode_src/local.md", "[ignore](missing.md)")
+        try:
+            (self.root / "alias.md").symlink_to(self.root / "claudecode_src/local.md")
+        except OSError as exc:
+            self.skipTest(f"Symlinks unavailable: {exc}")
+        self.write("notes.md", "[alias](alias.md)")
+        self.assertEqual(check_docs(self.root), ["notes.md:1: broken or untracked link alias.md"])
+
     def test_bilingual_pairs_both_directions(self):
         self.write("docs/layers/one.md")
         self.write("docs/two.en.md")
@@ -132,6 +172,21 @@ class DocsCheckTests(unittest.TestCase):
             files = smoke_examples.snapshot()
         self.assertIn(Path("untracked.txt"), files)
         self.assertFalse(any(path.parts[0] in {"claudecode_src", ".venv", ".git"} for path in files))
+
+    def test_smoke_failures_include_missing_milestones_and_tree_changes(self):
+        def run(*args, **kwargs):
+            self.write("new.txt")
+            return Mock(returncode=0, stdout="started", stderr="")
+
+        with (
+            patch.object(smoke_examples, "ROOT", self.root),
+            patch.object(smoke_examples, "CASES", [("lesson", [], "done")]),
+            patch("subprocess.run", side_effect=run),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(smoke_examples.main(), 1)
+        self.assertIn("FAIL lesson", output.getvalue())
+        self.assertIn("FAIL working tree changed", output.getvalue())
 
     def test_mermaid(self):
         self.write("diagram.md", '~~~mermaid\n%% comment\nflowchart LR\nA["("] --> B\n~~~')

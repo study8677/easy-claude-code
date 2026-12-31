@@ -43,12 +43,12 @@ def main() -> int:
         script = ROOT / "examples" / f"{lesson}.py"
         try:
             result = subprocess.run(  # noqa: S603 - fixed lesson paths and flags
-                [sys.executable, "-B", "-S", str(script), *flags],
+                [sys.executable, "-E", "-B", "-S", "-X", "utf8", str(script), *flags],
                 cwd=ROOT / "scripts",
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 encoding="utf-8",
-                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                env={k: v for k, v in os.environ.items() if k not in {"OPENAI_API_KEY", "DEEPSEEK_API_KEY"}},
                 timeout=15,
                 check=False,
             )
