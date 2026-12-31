@@ -20,6 +20,9 @@ Layer 10 — MCP 协议：外部工具如何进入 Claude Code
   关键设计：MCPTool 实现了和 BashTool / FileReadTool 完全相同的接口（Tool.ts 的 schema + execute），
   所以主循环（queryLoop）完全不知道"这个工具是不是 MCP 的"。
 
+  本示例有两个独立的限制：read_file 最多读取文件开头的 1000 个字符，
+  终端只预览每个工具结果的前 200 个字符。读到 1000 个字符时，文件可能还有更多内容。
+
 无需 API Key，直接运行：
   python examples/l10_mcp.py
 
@@ -42,6 +45,8 @@ try:
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
     from _safety import workspace_directory, workspace_file, workspace_path
     from _terminal import configure_output
+
+FILE_READ_LIMIT = 1000
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -142,7 +147,7 @@ class MockMCPServer:
                     workspace_file(self._root, raw, "rb") as binary,
                     io.TextIOWrapper(binary, encoding="utf-8", errors="replace") as file,
                 ):
-                    return file.read(1000) or "(空文件)", False
+                    return file.read(FILE_READ_LIMIT) or "(空文件)", False
 
             path = workspace_path(self._root, raw)
             lines = []
@@ -369,7 +374,9 @@ def demo():
         preview = result[:200].replace("\n", "\n    ")
         print(f"  ← 工具结果:\n    {preview}")
         if len(result) > 200:
-            print(f"    ...(截断，共 {len(result)} 字符)")
+            print(f"    ...(预览截断，工具结果共 {len(result)} 字符)")
+        if tool_name == "read_file" and len(result) == FILE_READ_LIMIT:
+            print("    已达读取上限，文件可能还有更多内容。")
 
     # 5. 架构对比总结
     print("\n" + "=" * 60)
