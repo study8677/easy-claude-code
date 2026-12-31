@@ -7,30 +7,36 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 An educational resource for studying Claude Code's TypeScript source architecture. It teaches the system through a **request-flow-first** approach: trace one complete request through the system before branching into specialized topics.
 
 The repo contains:
-- **9 standalone Python examples** (`examples/l1_startup.py` through `l9_context_mgmt.py`) — pedagogical mappings, not line-by-line ports
+- **10 runnable Python examples** (`examples/l1_startup.py` through `l10_mcp.py`) — pedagogical mappings, not line-by-line ports
 - **Bilingual docs** (`*.md` = Chinese, `*.en.md` = English) covering 15 deep-dive layers, 4-stage learning paths, exercises, and FAQs
 - **`claudecode_src/`** — a gitignored local mirror of the actual Claude Code TypeScript source (not published)
 
 ## Running Examples
 
-No build step. All examples are standalone Python scripts:
+All 10 examples run offline with just the Python 3.10+ standard library. No API key or third-party packages are required. Run these commands from the repository root.
 
 ```bash
-# Most examples run without any API key
-python examples/l1_startup.py
-
-# l2 and l8 require a live model call
-# Set ANTHROPIC_API_KEY or DEEPSEEK_API_KEY in .env
-python examples/l2_agent_loop.py
-python examples/l8_streaming.py
+python examples/l1_startup.py --print "hello"
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-Dependencies: `pip install openai python-dotenv`
+L2 and L8 automatically use a dry run when neither key is set. `--mock` forces offline mode even with a key and skips loading `.env` and `openai`. Omit `--non-interactive` to enter prompts yourself.
+
+For live calls, run `pip install -e ".[live]"` or `pip install openai python-dotenv`. Set `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in your shell or in a local `.env` file (optional, loaded by `python-dotenv`). `OPENAI_API_KEY` takes precedence. Set `OPENAI_BASE_URL` only to override the selected provider’s endpoint. Use `OPENAI_MODEL` to override the model. Run without `--mock`.
+
+## Testing and verification
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 scripts/smoke_examples.py
+python3 scripts/check_docs.py
+```
 
 ## Repository Structure
 
 ```
-examples/          9 teaching layers (l1–l9), each maps to specific source files
+examples/          10 examples (l1–l10), each maps to specific source files
 docs/
   paths/           4-stage learning curriculum (p1–p4), each has .md and .en.md
   layers/          15 deep-dive topic docs (l1–l15), each has .md and .en.md
@@ -43,10 +49,10 @@ agent.md           Handoff document: verified source facts, themes, constraints
 
 ## Content Conventions
 
-- Every `.md` content file has an `.en.md` English counterpart — keep both in sync when editing.
+- Every Chinese Markdown file in `docs/` outside `docs/superpowers/` has an `.en.md` English counterpart — keep both in sync when editing.
 - All explanations must be tied to verifiable lines/symbols in `claudecode_src/` (cited by file path and line number).
 - Examples are pedagogical abstractions — they illustrate patterns, not exact implementations.
-- The teaching progression is: P1 → P2 → P3 → P4 (learning paths), with examples l1–l9 as hands-on supplements.
+- The teaching progression is: P1 → P2 → P3 → P4 (learning paths), with examples l1–l10 as hands-on supplements.
 
 ## Core Architecture Taught Here
 

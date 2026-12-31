@@ -6,45 +6,47 @@
 
 If you do not yet have the mainline in your head, go back to the [Learning Paths](./paths/README.en.md). If you are coming from an example, open the [example-to-source bridge](./example-source-bridge.en.md) first.
 
+> `claudecode_src/` is a local, gitignored source mirror. Paths under it are for local reference and are absent from GitHub.
+
 ## Request lifecycle at a glance
 
 ```mermaid
 flowchart TD
     A([User input]) --> B
 
-    subgraph S1[“Step 1 · Startup / mode routing”]
-        B[“main.tsx → setup.ts → entrypoints/”]
+    subgraph S1["Step 1 · Startup / mode routing"]
+        B["main.tsx → setup.ts → entrypoints/"]
     end
 
-    subgraph S2[“Step 2 · Enter query / queryLoop”]
-        C[“QueryEngine.ts → query.ts\nasync function* query()”]
+    subgraph S2["Step 2 · Enter query / queryLoop"]
+        C["QueryEngine.ts → query.ts<br/>async function* query()"]
     end
 
-    subgraph S3[“Step 3 · Model call / output parsing”]
-        D[“services/api/claude.ts\nqueryModelWithStreaming”]
+    subgraph S3["Step 3 · Model call / output parsing"]
+        D["services/api/claude.ts<br/>queryModelWithStreaming"]
     end
 
-    subgraph S4[“Step 4 · Tool execution”]
-        E[“bashPermissions.ts\nsemantic deny → rule match → ask user”]
+    subgraph S4["Step 4 · Tool execution"]
+        E["bashPermissions.ts<br/>semantic deny → rule match → ask user"]
     end
 
-    subgraph S5[“Step 5 · tool_result flows back”]
-        F[“Append to message history\nsame queryLoop turn continues”]
+    subgraph S5["Step 5 · tool_result flows back"]
+        F["Append to message history<br/>same queryLoop turn continues"]
     end
 
-    subgraph S6[“Step 6 · State / UI update”]
-        G[“REPL.tsx + bootstrap/state.ts”]
+    subgraph S6["Step 6 · State / UI update"]
+        G["REPL.tsx + bootstrap/state.ts"]
     end
 
     B --> C
     C --> D
-    D -->|”tool_use”| E
+    D -->|"tool_use"| E
     E --> F
-    F -->|”back to while true”| D
-    D -->|”end_turn”| G
-    G --> H{Next turn?}
-    H -->|”user continues”| C
-    H -->|”exit”| Z([Done])
+    F -->|"back to while true"| D
+    D -->|"end_turn"| G
+    G --> H{"Step 7 · Next turn?"}
+    H -->|"user continues"| C
+    H -->|"exit"| Z([Done])
 ```
 
 ## How to use this map
@@ -61,9 +63,9 @@ flowchart TD
 - **Input:** CLI args, current working directory, config / environment, runtime mode selection
 - **Output:** a chosen entrypoint, baseline setup completion, and a decision to enter interactive, headless, bridge, or another runtime surface
 - **Open these files first:**
-- [`claudecode_src/src/main.tsx`](../claudecode_src/src/main.tsx)
-- [`claudecode_src/src/setup.ts`](../claudecode_src/src/setup.ts)
-- [`claudecode_src/src/cli/print.ts`](../claudecode_src/src/cli/print.ts)
+- `claudecode_src/src/main.tsx`
+- `claudecode_src/src/setup.ts`
+- `claudecode_src/src/cli/print.ts`
 
 - **Search these symbols first:**
 - `main`
@@ -80,9 +82,9 @@ Move into Step 2, where the prompt, history, and tool context are actually hande
 - **Input:** chosen runtime mode, current session state, user message / initial message, tool context
 - **Output:** `QueryEngine` or the REPL hands one turn to `query`, and `queryLoop` starts the async-generator mainline
 - **Open these files first:**
-- [`claudecode_src/src/QueryEngine.ts`](../claudecode_src/src/QueryEngine.ts)
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/screens/REPL.tsx`](../claudecode_src/src/screens/REPL.tsx)
+- `claudecode_src/src/QueryEngine.ts`
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/screens/REPL.tsx`
 
 - **Search these symbols first:**
 - `QueryEngine`
@@ -100,10 +102,10 @@ Continue to Step 3 to see how the model request is sent and why the returned ass
 - **Input:** current message history, system prompt, model configuration, available tool set
 - **Output:** assistant text blocks, `tool_use` blocks, stop reasons, and the event stream that drives the next step
 - **Open these files first:**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/services/api/claude.ts`](../claudecode_src/src/services/api/claude.ts)
-- [`claudecode_src/src/tools.ts`](../claudecode_src/src/tools.ts)
-- [`claudecode_src/src/Tool.ts`](../claudecode_src/src/Tool.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/services/api/claude.ts`
+- `claudecode_src/src/tools.ts`
+- `claudecode_src/src/Tool.ts`
 
 - **Search these symbols first:**
 - `queryModelWithStreaming`
@@ -121,10 +123,10 @@ If the model emits `tool_use`, continue to Step 4. If it produces a directly dis
 - **Input:** `tool_use` blocks, tool registry, permission context, current working directory, security policy
 - **Output:** successful tool output, denial output, or error output, all of which are turned into re-enterable `tool_result` data
 - **Open these files first:**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/tools.ts`](../claudecode_src/src/tools.ts)
-- [`claudecode_src/src/tools/BashTool/bashPermissions.ts`](../claudecode_src/src/tools/BashTool/bashPermissions.ts)
-- [`claudecode_src/src/tools/BashTool/bashSecurity.ts`](../claudecode_src/src/tools/BashTool/bashSecurity.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/tools.ts`
+- `claudecode_src/src/tools/BashTool/bashPermissions.ts`
+- `claudecode_src/src/tools/BashTool/bashSecurity.ts`
 
 - **Search these symbols first:**
 - `canUseTool`
@@ -142,9 +144,9 @@ Continue to Step 5, where the tool result is reinserted into the same assistant 
 - **Input:** tool output, denial / error messages, existing assistant trajectory
 - **Output:** user-side messages containing `tool_result`, updated turn history, and the next model-call input
 - **Open these files first:**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/services/api/claude.ts`](../claudecode_src/src/services/api/claude.ts)
-- [`claudecode_src/src/utils/contentArray.ts`](../claudecode_src/src/utils/contentArray.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/services/api/claude.ts`
+- `claudecode_src/src/utils/contentArray.ts`
 
 - **Search these symbols first:**
 - `tool_result`
@@ -162,10 +164,10 @@ Step 5 is the control-flow continuation of the same turn: once the tool result i
 - **Input:** query events, message history, loading / permission / notification state, initial messages, and command-entry state
 - **Output:** terminal rendering, session-state updates, and user-visible messages / tool results / prompts
 - **Open these files first:**
-- [`claudecode_src/src/bootstrap/state.ts`](../claudecode_src/src/bootstrap/state.ts)
-- [`claudecode_src/src/screens/REPL.tsx`](../claudecode_src/src/screens/REPL.tsx)
-- [`claudecode_src/src/components/Messages.tsx`](../claudecode_src/src/components/Messages.tsx)
-- [`claudecode_src/src/history.ts`](../claudecode_src/src/history.ts)
+- `claudecode_src/src/bootstrap/state.ts`
+- `claudecode_src/src/screens/REPL.tsx`
+- `claudecode_src/src/components/Messages.tsx`
+- `claudecode_src/src/history.ts`
 
 - **Search these symbols first:**
 - `DO NOT ADD MORE STATE HERE`
@@ -183,11 +185,11 @@ If the current turn is still running, keep following Step 3 / Step 5 events. If 
 - **Input:** stop reasons, accumulated history, context trimming / prompt-cache state, memory-extraction triggers
 - **Output:** the next user turn, a runtime exit, or background memory / context maintenance work
 - **Open these files first:**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/constants/prompts.ts`](../claudecode_src/src/constants/prompts.ts)
-- [`claudecode_src/src/utils/context.ts`](../claudecode_src/src/utils/context.ts)
-- [`claudecode_src/src/memdir/memdir.ts`](../claudecode_src/src/memdir/memdir.ts)
-- [`claudecode_src/src/services/extractMemories/extractMemories.ts`](../claudecode_src/src/services/extractMemories/extractMemories.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/constants/prompts.ts`
+- `claudecode_src/src/utils/context.ts`
+- `claudecode_src/src/memdir/memdir.ts`
+- `claudecode_src/src/services/extractMemories/extractMemories.ts`
 
 - **Search these symbols first:**
 - `SYSTEM_PROMPT_DYNAMIC_BOUNDARY`

@@ -18,21 +18,22 @@ easy_claude_code/
 ├── PHILOSOPHY_EN.MD           # 英文版设计哲学
 ├── .gitignore                 # claudecode_src/ 已排除，不上传
 │
-├── examples/                  # 9 个可运行的 Python 示例
+├── examples/                  # 10 个可运行的 Python 示例
 │   ├── l1_startup.py          # Layer 1：启动与入口（main.tsx + setup.ts）
-│   ├── l2_agent_loop.py       # Layer 2：Agent 核心循环（query.ts）★需要API Key
+│   ├── l2_agent_loop.py       # Layer 2：Agent 核心循环（query.ts，可用 --mock）
 │   ├── l3_tool_system.py      # Layer 3：工具系统（Tool.ts + tools/）
 │   ├── l4_ui_ink.py           # Layer 4：UI 层 Ink/React（含 spinner 动画）
 │   ├── l5_state_commands.py   # Layer 5：状态管理 & 斜杠命令
 │   ├── l6_advanced.py         # Layer 6：技能 / 多Agent / 费用追踪
 │   ├── l7_permissions.py      # Layer 7：三层权限系统（bashPermissions.ts）
-│   ├── l8_streaming.py        # Layer 8：Async Generator 流式架构 ★需要API Key
-│   └── l9_context_mgmt.py     # Layer 9：Context Window 管理 & Prompt Cache
+│   ├── l8_streaming.py        # Layer 8：Async Generator 流式架构（可用 --mock）
+│   ├── l9_context_mgmt.py     # Layer 9：Context Window 管理 & Prompt Cache
+│   └── l10_mcp.py             # MCP 工具发现与调用（对应 L13 文档）
 │
 ├── docs/
 │   ├── source-map.md          # 中文源码导图（调用链入口）
 │   ├── source-map.en.md       # 英文源码导图
-│   ├── layers/                # 9 层双语深挖文档
+│   ├── layers/                # 15 层双语深挖文档
 │   └── articles/              # 双语文章选题路线
 │
 └── claudecode_src/            # Claude Code TypeScript 源码（本地，已 gitignore）
@@ -47,14 +48,15 @@ easy_claude_code/
 | 示例文件 | 对应源码 | 核心内容 | 需要 API Key |
 |---------|---------|---------|------------|
 | `l1_startup.py` | `src/main.tsx`, `src/setup.ts`, `src/entrypoints/` | CLI 启动 + 模式分流 | 否 |
-| `l2_agent_loop.py` | `src/query.ts` line 307 `while(true)` | Agent Loop 核心循环 | 是 |
+| `l2_agent_loop.py` | `src/query.ts` line 307 `while(true)` | Agent Loop 核心循环 | 仅在线模式 |
 | `l3_tool_system.py` | `src/Tool.ts`, `src/tools.ts`, `src/tools/BashTool/` | 工具注册表 + 分发 | 否 |
 | `l4_ui_ink.py` | `src/components/App.tsx`, `src/ink.ts` | 状态驱动终端渲染 | 否 |
 | `l5_state_commands.py` | `src/state/AppStateStore.ts`, `src/commands/` | 不可变状态 + 斜杠命令 | 否 |
 | `l6_advanced.py` | `src/skills/`, `src/coordinator/`, `src/cost-tracker.ts` | 技能/多Agent/费用 | 否 |
 | `l7_permissions.py` | `src/tools/BashTool/bashPermissions.ts`, `bashSecurity.ts` | 三层权限（语义→规则→询问）| 否 |
-| `l8_streaming.py` | `src/query.ts`（async generator + yield* 委托）| 流式事件架构 | 是 |
+| `l8_streaming.py` | `src/query.ts`（async generator + yield* 委托）| 流式事件架构 | 仅在线模式 |
 | `l9_context_mgmt.py` | `src/utils/context.ts`, `src/constants/prompts.ts` | Context 监控 + Prompt Cache | 否 |
+| `l10_mcp.py` | `src/tools/MCPTool/`, `src/services/mcp/` | MCP 工具发现、注册和调用 | 否 |
 
 ---
 
@@ -97,48 +99,34 @@ easy_claude_code/
 - `claudecode_src/` 已在 `.gitignore` 中，**绝对不能提交到 GitHub**
 - README 中**不能出现"泄漏/leaked"等字眼**，用"源码研究"替代
 - 免责声明保留在 README 底部
-- 示例文件默认使用 DeepSeek API（OpenAI 兼容），环境变量 `DEEPSEEK_API_KEY`
+- L2 和 L8 共用 `examples/_model.py`，离线验证时显式传入 `--mock`
 - 语言风格：面向初学者，每个示例文件顶部有详细 docstring 说明对应源码位置
 
 ---
 
-## 潜在的后续工作方向
+## 已完成的教学材料
 
-以下是还可以继续做的事情，供接手的 Agent 参考：
-
-1. **补全 Layer 2 / Layer 8 的示例**：这两个需要 API Key，可以加入模拟模式（不调用真实 API）让初学者也能跑起来
-2. **添加 `examples/l10_mcp.py`**：MCP 协议是 Claude Code 扩展工具的方式，还没有专门示例
-3. **添加源码阅读笔记**：为 `claudecode_src/src/` 的关键文件加内联注释，帮助阅读（本地文件，不上传）
-4. **制作学习路线图**：用 Mermaid 图把 9 层学习路线和对应源码文件画出来，放进 README
-5. **增加"常见问题"部分**：整理初学者读源码时最容易卡住的地方
-6. **补更深的源码主题**：例如 QueryEngine / API streaming / REPL / MCP-Hooks / Bridge 模式
-
----
+- [MCP 示例](./examples/l10_mcp.py) 配套 [L13 扩展机制](./docs/layers/l13-mcp-hooks-plugins.md)。
+- [源码导图](./docs/source-map.md) 和 [P2](./docs/paths/p2-core-loop.md) 分别用 Mermaid 展示请求生命周期和单轮时序。
+- [FAQ](./docs/faq.md) 和 [15 层双语文档](./docs/layers/README.md) 覆盖入门问题及源码专题。
 
 ## 运行环境
 
+10 个示例都可以离线运行，只需 Python 3.10 及以上版本的标准库，无需 API Key 或第三方依赖。在仓库根目录运行以下命令。
+
 ```bash
-pip install openai python-dotenv
-
-# DeepSeek（推荐）
-export DEEPSEEK_API_KEY=你的key
-
-# 或 Anthropic
-export ANTHROPIC_API_KEY=你的key
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-需要 API Key 的文件：`l2_agent_loop.py`、`l8_streaming.py`
+L2 和 L8 在没有密钥时会自动模拟运行（dry run）。即使已有密钥，`--mock` 也会强制离线，跳过 `.env` 和 `openai` 的加载。去掉 `--non-interactive` 即可自行输入提示词。
 
-其余示例无需 API Key，直接 `python examples/lX_xxx.py` 运行。
+如需调用真实模型，运行 `pip install -e ".[live]"` 或 `pip install openai python-dotenv`。在环境变量或本地 `.env` 文件中设置 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`（后者优先）。`python-dotenv` 可选，用于加载 `.env`。仅在需要覆盖所选服务的默认地址时设置 `OPENAI_BASE_URL`，可用 `OPENAI_MODEL` 指定模型。运行时去掉 `--mock`。
 
----
+## 测试与验证
 
-## Git 状态
-
-- 主分支：`main`
-- 远端：`https://github.com/study8677/easy-claude-code.git`
-- 当前工作区：干净，无未提交改动
-- 最近三次提交：
-  - `ec83226` add layers 7-9 examples + PHILOSOPHY.MD design deep-dive
-  - `29456d2` add 6-layer examples + rewrite READMEs as beginner learning guide
-  - `7dceef5` reposition repo as Claude Code source code study roadmap
+```bash
+python3 -m unittest discover -s tests -v
+python3 scripts/smoke_examples.py
+python3 scripts/check_docs.py
+```

@@ -45,31 +45,25 @@
 
 | Example | 主线位置 | 读者要抓住什么 |
 |---|---|---|
-| `l1_startup.py` | 用户输入 → 启动 / 分流 | CLI 如何进入正确运行模式，并建立 session / 入口上下文 |
-| `l2_agent_loop.py` | 进入 `queryLoop` → 单轮请求推进 | 一轮请求怎样驱动模型、工具与退出条件 |
-| `l3_tool_system.py` | 模型产出 → 工具调用 | 工具为什么是 schema + execute，而不是随意 JSON |
-| `l4_ui_ink.py` | 状态 / UI 更新 | 终端 UI 怎样把主线当前状态显示出来 |
-| `l5_state_commands.py` | 状态组织 / 命令入口 | 状态对象与命令入口怎样支撑多轮对话 |
-| `l6_advanced.py` | 主线外的扩展边界 | coordinator / cost / skills 这类扩展怎样挂在主线周围 |
-| `l7_permissions.py` | 工具执行前的关口 | 权限系统怎样在工具真正执行前介入 |
-| `l8_streaming.py` | 主线的贯穿方式 | 为什么核心抽象更像 async generator / 事件流 |
-| `l9_context_mgmt.py` | 多轮持续运行 | context 管理如何保护主线继续前进而不失控 |
-| `l10_mcp.py` | 主线外扩展 | MCP 协议如何把外部工具注入 Claude Code 的工具注册表 |
+| [`l1_startup.py`](./examples/l1_startup.py) | 用户输入 → 启动 / 分流 | CLI 如何进入正确运行模式，并建立 session / 入口上下文 |
+| [`l2_agent_loop.py`](./examples/l2_agent_loop.py) | 进入 `queryLoop` → 单轮请求推进 | 一轮请求怎样驱动模型、工具与退出条件 |
+| [`l3_tool_system.py`](./examples/l3_tool_system.py) | 模型产出 → 工具调用 | 工具为什么是 schema + execute，而不是随意 JSON |
+| [`l4_ui_ink.py`](./examples/l4_ui_ink.py) | 状态 / UI 更新 | 终端 UI 怎样把主线当前状态显示出来 |
+| [`l5_state_commands.py`](./examples/l5_state_commands.py) | 状态组织 / 命令入口 | 状态对象与命令入口怎样支撑多轮对话 |
+| [`l6_advanced.py`](./examples/l6_advanced.py) | 主线外的扩展边界 | coordinator / cost / skills 这类扩展怎样挂在主线周围 |
+| [`l7_permissions.py`](./examples/l7_permissions.py) | 工具执行前的关口 | 权限系统怎样在工具真正执行前介入 |
+| [`l8_streaming.py`](./examples/l8_streaming.py) | 主线的贯穿方式 | 为什么核心抽象更像 async generator / 事件流 |
+| [`l9_context_mgmt.py`](./examples/l9_context_mgmt.py) | 多轮持续运行 | context 管理如何保护主线继续前进而不失控 |
+| [`l10_mcp.py`](./examples/l10_mcp.py) | 主线外扩展 | MCP 协议如何把外部工具注入 Claude Code 的工具注册表 |
 
 ## 5 分钟开始
 
 ### 路线 A：无需 API Key
 
-先安装依赖：
+10 个示例都可以离线运行，只需 Python 3.10 及以上版本的标准库，无需 API Key 或第三方依赖。在仓库根目录运行以下命令。
 
 ```bash
-pip install openai python-dotenv
-```
-
-然后运行：
-
-```bash
-python examples/l1_startup.py
+python examples/l1_startup.py --print "hello"
 python examples/l3_tool_system.py
 python examples/l7_permissions.py
 ```
@@ -80,28 +74,38 @@ python examples/l7_permissions.py
 - `l3_tool_system.py`：模型为什么不会“直接做工具”，而要走 schema + execute
 - `l7_permissions.py`：工具执行前为什么要经过权限关口
 
-下一步直接去：
+L1 会在未检测到密钥时打印提示，演示仍会正常完成。
 
-- [学习路径：P1 第一个小时](./docs/paths/p1-first-hour.md)
+#### 离线观察核心循环和流式事件
 
-### 路线 B：有 API Key，想先看到核心 loop
+L2 和 L8 在没有密钥时会自动模拟运行（dry run）。即使已有密钥，`--mock` 也会强制离线，跳过 `.env` 和 `openai` 的加载。去掉 `--non-interactive` 即可自行输入提示词。
 
 ```bash
-pip install openai python-dotenv
-export DEEPSEEK_API_KEY=你的key
-
-python examples/l2_agent_loop.py
-python examples/l8_streaming.py
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
 ```
-
-你会看到：
 
 - `l2_agent_loop.py`：一轮请求如何推进模型调用、工具执行、结果回写与退出
 - `l8_streaming.py`：为什么主线不是单点函数调用，而更像持续事件流
 
-下一步直接去：
+继续学习 [P1 第一个小时](./docs/paths/p1-first-hour.md) 和 [P2 Core Loop](./docs/paths/p2-core-loop.md)。
 
-- [学习路径：P2 Core Loop](./docs/paths/p2-core-loop.md)
+### 路线 B（可选）调用真实模型
+
+如需调用真实模型，运行 `pip install -e ".[live]"` 或 `pip install openai python-dotenv`。在环境变量或本地 `.env` 文件中设置 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`（后者优先）。`python-dotenv` 可选，用于加载 `.env`。仅在需要覆盖所选服务的默认地址时设置 `OPENAI_BASE_URL`，可用 `OPENAI_MODEL` 指定模型。运行时去掉 `--mock`。
+
+```bash
+python examples/l2_agent_loop.py
+python examples/l8_streaming.py
+```
+
+## 测试与验证
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 scripts/smoke_examples.py
+python3 scripts/check_docs.py
+```
 
 ## 读完首页后，下一步去哪
 

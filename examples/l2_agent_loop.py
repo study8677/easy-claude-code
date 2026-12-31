@@ -15,11 +15,13 @@ Layer 2 — Agent 核心循环
 
 运行方式：
   无需 API Key（DRY_RUN 模式，看到完整 loop 节奏）：
-    python examples/l2_agent_loop.py
+    python examples/l2_agent_loop.py --mock
 
   有 API Key（真实模型调用）：
+    pip install openai python-dotenv
     export DEEPSEEK_API_KEY=你的key
     python examples/l2_agent_loop.py
+    也支持 .env、OPENAI_API_KEY、OPENAI_BASE_URL 和 OPENAI_MODEL。
 
 跑完后下一步：
   1. 读 docs/paths/p2-core-loop.md
@@ -28,33 +30,38 @@ Layer 2 — Agent 核心循环
   4. 先开 `query.ts` 和 `QueryEngine.ts`
 """
 
-import os
 import json
-import subprocess
-from openai import OpenAI
+from contextlib import nullcontext
+from copy import deepcopy
 
-# ─────────────────────────────────────────────
-# DRY_RUN 模式：没有 API Key 时自动启用
-# 用预设的"假模型响应"走完完整的 loop 节奏，
-# 让你不依赖真实 API 也能看到 while(true) 的每一步。
-# ─────────────────────────────────────────────
-DRY_RUN = not os.environ.get("DEEPSEEK_API_KEY", "").strip()
+try:
+    from examples._model import (
+        TOOLS,
+        api_key,
+        cli_options,
+        get_client,
+        model_name,
+        parse_command,
+        validate_calls,
+        validate_finish,
+    )
+    from examples._safety import run_bash
+    from examples._terminal import configure_output, read_line
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _model import (
+        TOOLS,
+        api_key,
+        cli_options,
+        get_client,
+        model_name,
+        parse_command,
+        validate_calls,
+        validate_finish,
+    )
+    from _safety import run_bash
+    from _terminal import configure_output, read_line
 
-# ─────────────────────────────────────────────
-# 配置（支持 DeepSeek 或任意 OpenAI 兼容接口）
-# ─────────────────────────────────────────────
-client = OpenAI(
-    api_key=os.environ.get("DEEPSEEK_API_KEY", "no-key"),
-    base_url="https://api.deepseek.com/v1",
-)
-MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
-
-# ─────────────────────────────────────────────
-# Mock 响应序列（DRY_RUN 时使用）
-# 模拟一次完整的 2 轮 loop：
-#   轮 1 → 模型发起 bash 工具调用
-#   轮 2 → 模型看到工具结果，给出最终回答（end_turn）
-# ─────────────────────────────────────────────
+# DRY_RUN：两轮脚本响应，轮次由每次 query_loop 独立管理。
 _MOCK_TOOL_CALL_ID = "mock_call_001"
 _MOCK_SCRIPT = [
     # 第 1 轮：返回工具调用（对应 stop_reason = "tool_calls"）
@@ -65,7 +72,7 @@ _MOCK_SCRIPT = [
             "type": "function",
             "function": {
                 "name": "bash",
-                "arguments": json.dumps({"command": "echo '[mock] hello from bash tool'"})
+                "arguments": json.dumps({"command": "echo hello from bash tool"})
             }
         }]
     },
@@ -78,64 +85,10 @@ _MOCK_SCRIPT = [
         "tool_calls": None
     },
 ]
-_mock_turn = 0
 
 
-def mock_chat_completion(messages):
-    """返回预设的假响应，模拟真实 API 的 response 结构。"""
-    global _mock_turn
-    script = _MOCK_SCRIPT[min(_mock_turn, len(_MOCK_SCRIPT) - 1)]
-    _mock_turn += 1
-
-    class FakeFunction:
-        def __init__(self, name, arguments): self.name = name; self.arguments = arguments
-
-    class FakeToolCall:
-        def __init__(self, d):
-            self.id = d["id"]; self.type = d["type"]
-            self.function = FakeFunction(d["function"]["name"], d["function"]["arguments"])
-        def model_dump(self):
-            return {"id": self.id, "type": self.type,
-                    "function": {"name": self.function.name, "arguments": self.function.arguments}}
-
-    class FakeMessage:
-        def __init__(self, s):
-            self.content = s["content"]
-            self.tool_calls = [FakeToolCall(tc) for tc in s["tool_calls"]] if s.get("tool_calls") else None
-
-    class FakeChoice:
-        def __init__(self, s): self.message = FakeMessage(s)
-
-    class FakeResponse:
-        def __init__(self, s): self.choices = [FakeChoice(s)]
-
-    return FakeResponse(script)
-
-# ─────────────────────────────────────────────
-# 工具定义（完整的工具系统见 Layer 3）
-# ─────────────────────────────────────────────
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "bash",
-            "description": "执行 shell 命令，返回输出",
-            "parameters": {
-                "type": "object",
-                "properties": {"command": {"type": "string"}},
-                "required": ["command"],
-            },
-        },
-    }
-]
-
-def run_bash(command: str) -> str:
-    """执行命令，截断超长输出（防止 context 爆满）"""
-    result = subprocess.run(
-        command, shell=True, capture_output=True, text=True, timeout=30
-    )
-    output = (result.stdout + result.stderr).strip()
-    return output[:2000] if len(output) > 2000 else output or "(无输出)"
+def mock_chat_completion(turn: int) -> dict:
+    return deepcopy(_MOCK_SCRIPT[min(turn, len(_MOCK_SCRIPT) - 1)])
 
 
 # ─────────────────────────────────────────────
@@ -152,88 +105,88 @@ def run_bash(command: str) -> str:
 #     }
 #   }
 # ─────────────────────────────────────────────
-def query_loop(messages: list) -> str:
-    """
-    Agent Loop 的最小实现。
-    接收消息历史，在内部循环直到任务完成，返回最终文字响应。
-    """
-    while True:                              # ← 这就是那个 while (true)
+def query_loop(messages: list, dry_run: bool | None = None, max_turns: int = 10, *, client=None) -> str:
+    """每次用户输入从第 1 轮开始。Bound the loop even if tools keep failing."""
+    if dry_run is None:
+        dry_run = client is None and not api_key()
+    # 自己创建的客户端由本次查询关闭；测试可以注入客户端。
+    session = nullcontext(client) if dry_run or client is not None else get_client()
+    with session as model:
+        for turn in range(max_turns):
+            # Step 1：调用模型，统一成字典，先验证回复再修改历史。
+            try:
+                if dry_run:
+                    reply = mock_chat_completion(turn)
+                else:
+                    response = model.chat.completions.create(model=model_name(), messages=messages, tools=TOOLS)
+                    if not response.choices:
+                        raise ValueError("缺少 choices")
+                    choice = response.choices[0]
+                    message = choice.message
+                    validate_finish(choice.finish_reason, bool(message.tool_calls))
+                    if message.tool_calls is not None and not isinstance(message.tool_calls, list):
+                        raise ValueError("无效的工具调用列表")
+                    reply = {"content": message.content,
+                             "tool_calls": [tc.model_dump() for tc in message.tool_calls or []]}
+                text = "" if reply.get("content") is None else reply["content"]
+                calls = reply.get("tool_calls") or []
+                if not isinstance(text, str) or not isinstance(calls, list):
+                    raise ValueError("无效的模型回复")
+                validate_calls(calls)
+            except Exception as exc:
+                return f"API Error: {exc}"
 
-        # Step 1：调用模型（DRY_RUN 时用脚本响应，有 Key 时真实调用）
-        if DRY_RUN:
-            response = mock_chat_completion(messages)
-        else:
-            response = client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                tools=TOOLS,
-            )
-        reply = response.choices[0].message
+            # Step 2：end_turn，先保留回答供下一次对话使用。
+            if not calls:
+                messages.append({"role": "assistant", "content": text})
+                return text or "(空响应)"
 
-        # Step 2：没有工具调用 → 模型说"我做完了"，退出循环
-        if not reply.tool_calls:
-            return reply.content or "(空响应)"
+            # Step 3：暂存整轮，避免中断时写入没有对应结果的工具调用。
+            batch = [{"role": "assistant", "content": text, "tool_calls": calls}]
 
-        # Step 3：有工具调用 → 把模型的回复先追加到历史
-        messages.append({
-            "role": "assistant",
-            "content": reply.content or "",
-            "tool_calls": [tc.model_dump() for tc in reply.tool_calls],
-        })
+            # Step 4：每个调用都配对一个 tool 结果，包括参数错误。
+            for call in calls:
+                try:
+                    command = parse_command(call["function"])
+                    print(f"  → 工具调用: bash({command!r})")
+                    result = "[mock] hello from bash tool" if dry_run else run_bash(command)
+                except ValueError as exc:
+                    result = f"Error: {exc}"
+                print(f"  ← 工具结果: {result[:100]}")
+                batch.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
-        # Step 4：逐个执行工具，把每个结果追加到历史
-        for tc in reply.tool_calls:
-            args = json.loads(tc.function.arguments)
-            print(f"  → 工具调用: {tc.function.name}({args})")
-
-            result = run_bash(args["command"])
-            print(f"  ← 工具结果: {result[:100]}{'...' if len(result) > 100 else ''}")
-
-            # 工具结果以 tool 角色追加——模型下一轮能看到
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": result,
-            })
-
-        # Step 5：历史已更新，回到循环顶部继续调用模型
-        # 模型会看到工具结果并决定：继续调用工具 or 给出最终答案
+            # Step 5：模型看到工具结果，决定继续调用还是结束。
+            messages.extend(batch)
+    return "Max turns exceeded"
 
 
 # ─────────────────────────────────────────────
 # REPL 入口
 # ─────────────────────────────────────────────
 def main():
-    mode = "DRY_RUN（无需 API Key）" if DRY_RUN else "真实 API"
+    args = cli_options()
+    dry_run = args.mock or not api_key()
+    mode = "DRY_RUN（无需 API Key）" if dry_run else "真实 API"
     print(f"Layer 2 — Agent Loop 演示  [{mode}]  (输入 exit 退出)\n")
-    if DRY_RUN:
-        print("提示：没有检测到 DEEPSEEK_API_KEY，自动进入 DRY_RUN 模式。")
-        print("      输入任意内容，观察 while(true) 的完整 2 轮节奏。\n")
-    messages = []   # 消息历史：每轮都追加，从不删除（这是多轮记忆的全部秘密）
-
+    messages = []
     while True:
-        try:
-            user_input = input("You: ").strip()
-        except (KeyboardInterrupt, EOFError):
+        prompt = "echo hello" if args.non_interactive else read_line("You: ")
+        if prompt in (None, "exit", "quit"):
             break
-        if user_input in ("exit", "quit"):
-            break
-        if not user_input:
+        if not prompt:
             continue
-
-        messages.append({"role": "user", "content": user_input})
-
-        print("Assistant: ", end="", flush=True)
-        final = query_loop(messages)
-        print(final)
-
-        # 把最终回答也追加到历史，保持多轮连贯性
-        messages.append({"role": "assistant", "content": final})
-        print()
+        messages.append({"role": "user", "content": prompt})
+        print("Assistant:", query_loop(messages, dry_run=dry_run))
+        if args.non_interactive:
+            break
 
 
 if __name__ == "__main__":
-    main()
+    configure_output()
+    try:
+        main()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 # ═══════════════════════════════════════════════════════════

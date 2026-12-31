@@ -29,9 +29,20 @@ Layer 10 — MCP 协议：外部工具如何进入 Claude Code
   3. 看 claudecode_src/src/tools/MCPTool/ 和 src/services/mcp/
 """
 
+import heapq
+import io
 import json
-import asyncio
-from typing import Any
+import os
+from copy import deepcopy
+from pathlib import Path
+
+try:
+    from examples._safety import workspace_directory, workspace_file, workspace_path
+    from examples._terminal import configure_output
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _safety import workspace_directory, workspace_file, workspace_path
+    from _terminal import configure_output
+
 
 # ─────────────────────────────────────────────────────────────────
 # Part 1：MCP Server（最小化实现）
@@ -50,10 +61,23 @@ class MockMCPServer:
     真实 MCP server 的协议参考：https://modelcontextprotocol.io/spec
     """
 
+    def __init__(self, root_dir: Path = Path(".")):
+        self._root = workspace_path(root_dir, ".")
+
     def handle(self, request: dict) -> dict:
+        if not isinstance(request, dict) or request.get("jsonrpc", "2.0") != "2.0":
+            return self._error(None, -32600, "Invalid request")
         method = request.get("method")
         params = request.get("params", {})
         req_id = request.get("id")
+        if req_id is not None and type(req_id) not in (str, int):
+            return self._error(None, -32600, "Invalid request id")
+        if not isinstance(method, str):
+            return self._error(req_id, -32600, "Invalid method")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return self._error(req_id, -32602, "Expected object params")
 
         if method == "initialize":
             return self._ok(req_id, {
@@ -68,10 +92,12 @@ class MockMCPServer:
         if method == "tools/call":
             tool_name = params.get("name")
             args = params.get("arguments", {})
-            result = self._execute(tool_name, args)
+            if not isinstance(tool_name, str) or not isinstance(args, dict):
+                return self._error(req_id, -32602, "Invalid tool name or arguments")
+            result, is_error = self._execute(tool_name, args)
             return self._ok(req_id, {
                 "content": [{"type": "text", "text": result}],
-                "isError": False,
+                "isError": is_error,
             })
 
         return self._error(req_id, -32601, f"Method not found: {method}")
@@ -103,36 +129,36 @@ class MockMCPServer:
         ]
 
     # ── 工具执行（对应 tools/call 请求，Claude Code MCPTool.execute() 会发这个）──
-    def _execute(self, name: str, args: dict) -> str:
-        import os
-        if name == "read_file":
-            path = args.get("path", "")
-            try:
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    content = f.read(1000)
-                return content or "(空文件)"
-            except FileNotFoundError:
-                return f"[错误] 文件不存在: {path}"
-            except Exception as e:
-                return f"[错误] {e}"
+    def _execute(self, name: str, args: dict) -> tuple[str, bool]:
+        """区分协议错误和工具执行错误。Return (text, isError)."""
+        if name not in ("read_file", "list_directory"):
+            return f"[错误] 未知工具: {name}", True
+        try:
+            raw = args.get("path", "." if name == "list_directory" else "")
+            if self._root.resolve(strict=True) != self._root:
+                raise ValueError("工作区已改变")
+            if name == "read_file":
+                with (
+                    workspace_file(self._root, raw, "rb") as binary,
+                    io.TextIOWrapper(binary, encoding="utf-8", errors="replace") as file,
+                ):
+                    return file.read(1000) or "(空文件)", False
 
-        if name == "list_directory":
-            path = args.get("path", ".")
-            try:
-                entries = os.listdir(path)
-                lines = []
-                for e in sorted(entries)[:20]:
-                    full = os.path.join(path, e)
-                    tag = "/" if os.path.isdir(full) else ""
-                    lines.append(f"  {e}{tag}")
-                return "\n".join(lines) or "(空目录)"
-            except Exception as e:
-                return f"[错误] {e}"
+            path = workspace_path(self._root, raw)
+            lines = []
+            with workspace_directory(self._root, path) as directory, os.scandir(directory) as entries:
+                for entry in heapq.nsmallest(20, entries, key=lambda item: item.name):
+                    tag = "/" if entry.is_dir(follow_symlinks=False) else ""
+                    lines.append(f"  {entry.name}{tag}")
+            return "\n".join(lines) or "(空目录)", False
+        except (OSError, ValueError, RuntimeError) as exc:
+            return f"[错误] {exc}", True
 
-        return f"[错误] 未知工具: {name}"
+    def _ok(self, req_id, result):
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
-    def _ok(self, req_id, result): return {"jsonrpc": "2.0", "id": req_id, "result": result}
-    def _error(self, req_id, code, msg): return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": msg}}
+    def _error(self, req_id, code, msg):
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": msg}}
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -151,30 +177,68 @@ class MockMCPClient:
     def __init__(self, server: MockMCPServer):
         self._server = server
         self._next_id = 1
+        self.server_name = None
 
-    def _call(self, method: str, params: dict = None) -> dict:
-        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method}
-        if params:
+    def _call(self, method: str, params: dict | None = None) -> dict:
+        req_id = self._next_id
+        req = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
             req["params"] = params
         self._next_id += 1
-        return self._server.handle(req)
+        response = self._server.handle(req)
+        if (
+            not isinstance(response, dict)
+            or type(response.get("id")) is not int
+            or response["id"] != req_id
+            or response.get("jsonrpc") != "2.0"
+        ):
+            raise RuntimeError("Invalid JSON-RPC response")
+        if "error" in response:
+            raise RuntimeError(f"JSON-RPC error: {response['error']}")
+        if not isinstance(response.get("result"), dict):
+            raise RuntimeError("Missing JSON-RPC result")
+        return response
 
     def initialize(self):
         resp = self._call("initialize", {"protocolVersion": "2024-11-05",
                                           "clientInfo": {"name": "mock-claude-code", "version": "1.0"}})
-        return resp.get("result", {})
+        info = resp["result"].get("serverInfo")
+        if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not info["name"].strip():
+            raise RuntimeError("Missing MCP server name")
+        self.server_name = info["name"]
+        return resp["result"]
 
     def list_tools(self) -> list[dict]:
         """对应 Claude Code 启动时调用 tools/list 拿到工具列表。"""
         resp = self._call("tools/list")
-        return resp.get("result", {}).get("tools", [])
+        tools = resp["result"].get("tools")
+        if not isinstance(tools, list) or any(
+            not isinstance(tool, dict)
+            or not isinstance(tool.get("name"), str)
+            or not tool["name"].strip()
+            or not isinstance(tool.get("inputSchema"), dict)
+            or tool["inputSchema"].get("type") != "object"
+            for tool in tools
+        ):
+            raise RuntimeError("Invalid tools/list result")
+        return tools
 
     def call_tool(self, name: str, arguments: dict) -> str:
         """对应 MCPTool.execute()：把 tool_use block 转成 tools/call 请求。"""
         resp = self._call("tools/call", {"name": name, "arguments": arguments})
-        result = resp.get("result", {})
-        content = result.get("content", [])
-        return "\n".join(c.get("text", "") for c in content if c.get("type") == "text")
+        result = resp["result"]
+        content = result.get("content")
+        if not isinstance(result.get("isError", False), bool) or not isinstance(content, list):
+            raise RuntimeError("Invalid tools/call result")
+        if any(
+            not isinstance(c, dict) or c.get("type") != "text" or not isinstance(c.get("text"), str)
+            for c in content
+        ):
+            raise RuntimeError("Invalid tools/call content")
+        text = "\n".join(c["text"] for c in content)
+        if result.get("isError"):
+            raise RuntimeError(text or "MCP tool error")
+        return text
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -198,8 +262,8 @@ class MCPTool:
 
     def __init__(self, mcp_client: MockMCPClient, tool_def: dict):
         self._client = mcp_client
-        self._def = tool_def
-        self.name = tool_def["name"]
+        self._def = deepcopy(tool_def)
+        self.name = f"mcp__{mcp_client.server_name}__{tool_def['name']}"
 
     def schema(self) -> dict:
         """提供给模型的 JSON schema（这就是模型"看到"的工具形状）。"""
@@ -208,13 +272,13 @@ class MCPTool:
             "function": {
                 "name": self.name,
                 "description": self._def.get("description", ""),
-                "parameters": self._def.get("inputSchema", {"type": "object", "properties": {}}),
+                "parameters": deepcopy(self._def["inputSchema"]),
             }
         }
 
     def execute(self, arguments: dict) -> str:
         """执行工具：转发给 MCP server 的 tools/call。"""
-        return self._client.call_tool(self.name, arguments)
+        return self._client.call_tool(self._def["name"], arguments)
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -230,9 +294,13 @@ def build_tool_registry(mcp_client: MockMCPClient) -> dict[str, MCPTool]:
     然后把结果合并进全局工具表。
     """
     tools = {}
+    if not mcp_client.server_name:
+        mcp_client.initialize()
     raw_tools = mcp_client.list_tools()
     for raw in raw_tools:
         tool = MCPTool(mcp_client, raw)
+        if tool.name in tools:
+            raise ValueError(f"重复工具: {tool.name}")
         tools[tool.name] = tool
     return tools
 
@@ -248,7 +316,7 @@ def demo():
 
     # 1. 启动 MCP server + client（真实场景是 stdio 子进程或 SSE）
     print("\n[Step 1] 初始化 MCP server 和 client")
-    server = MockMCPServer()
+    server = MockMCPServer(Path(__file__).resolve().parents[1])
     client = MockMCPClient(server)
     init_result = client.initialize()
     print(f"  server 名称: {init_result.get('serverInfo', {}).get('name')}")
@@ -278,12 +346,16 @@ def demo():
         ("read_file", {"path": "不存在的文件.txt"}),
     ]
     for tool_name, args in calls:
-        tool = tool_registry.get(tool_name)
+        tool = tool_registry.get(f"mcp__{client.server_name}__{tool_name}")
         if not tool:
             print(f"  [未找到工具] {tool_name}")
             continue
         print(f"\n  → 执行工具: {tool_name}({args})")
-        result = tool.execute(args)
+        try:
+            result = tool.execute(args)
+        except RuntimeError as exc:
+            print(f"  ← {exc}")
+            continue
         preview = result[:200].replace("\n", "\n    ")
         print(f"  ← 工具结果:\n    {preview}")
         if len(result) > 200:
@@ -329,5 +401,6 @@ CHECKPOINT_QUESTIONS = """
 """
 
 if __name__ == "__main__":
+    configure_output()
     demo()
     print(CHECKPOINT_QUESTIONS)

@@ -39,7 +39,7 @@ When a page says “ignore this for now,” that is there to protect your sense 
 | P1 | input → startup / routing | `l1_startup.py`, `l4_ui_ink.py` | how the request enters the system, and how the UI exposes early-state transitions |
 | P2 | `queryLoop` → model / tools / flow-back | `l2_agent_loop.py`, `l3_tool_system.py`, `l7_permissions.py`, `l8_streaming.py` | how one turn advances, how tools are called, how permissions intervene, and how streaming carries the full path |
 | P3 | direct reading of the core source path | `l5_state_commands.py`, `l9_context_mgmt.py` | how state and context support multi-turn execution and source tracing |
-| P4 | extension boundaries outside the core flow | `l6_advanced.py` | how coordinators, cost tracking, skills, and runtime boundaries hang off the core path |
+| P4 | extension boundaries outside the core flow | `l6_advanced.py`, [`l10_mcp.py`](../../examples/l10_mcp.py) | how coordinators, cost tracking, skills, MCP tools, and runtime boundaries hang off the core path |
 
 ## How to use these paths
 

@@ -24,10 +24,18 @@ Layer 3 — 工具系统
   4. 先开 `Tool.ts` 和 `tools.ts`
 """
 
-import subprocess
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+
+try:
+    from examples._safety import command_argv, run_bash, workspace_file
+    from examples._terminal import configure_output, read_line
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _safety import command_argv, run_bash, workspace_file
+    from _terminal import configure_output, read_line
+
 
 # ─────────────────────────────────────────────
 # 工具接口（对应 Tool.ts 的 ToolDef / buildTool()）
@@ -51,58 +59,76 @@ class ToolDef:
 # 安全层（对应 bashPermissions.ts + bashSecurity.ts）
 # BashTool 有完整的权限检查和危险命令检测，这里做简化版
 # ─────────────────────────────────────────────
-DANGEROUS = {"rm", "sudo", "chmod", "chown", "mkfs", "dd", ":(){:", "fork"}
-
 def is_dangerous(command: str) -> bool:
-    first_token = command.strip().split()[0] if command.strip() else ""
-    return first_token in DANGEROUS
+    try:
+        command_argv(command)
+    except ValueError:
+        return True
+    return False
+
 
 def ask_permission(tool_name: str, args: dict) -> bool:
-    """对应 canUseTool()：在执行高危操作前询问用户"""
-    cmd = args.get("command", "")
-    if is_dangerous(cmd):
-        print(f"\n  [权限] 高危命令: {cmd}")
-        answer = input("  是否允许执行？[y/N] ").strip().lower()
-        return answer == "y"
-    return True    # 非危险命令默认放行
+    """权限不能扩大工具能力。Confirmation cannot override the allowlist."""
+    if tool_name == "bash" and is_dangerous(args.get("command")):
+        return False
+    if tool_name not in {"write_file", "edit_file", "bash"}:
+        return False
+    answer = read_line(f"  [权限] {tool_name}({args!r}) 允许？[y/N] ", require_tty=True)
+    return answer in ("y", "Y")
 
 
 # ─────────────────────────────────────────────
 # 工具实现（对应 tools/BashTool、FileReadTool、FileEditTool、FileWriteTool）
 # ─────────────────────────────────────────────
-def _bash(args: dict) -> str:
-    result = subprocess.run(
-        args["command"], shell=True, capture_output=True, text=True, timeout=30
-    )
-    out = (result.stdout + result.stderr).strip()
-    return out[:3000] if len(out) > 3000 else out or "(无输出)"
+MAX_BYTES = 64 * 1024
 
-def _read_file(args: dict) -> str:
-    path = Path(args["path"])
-    if not path.exists():
-        return f"Error: 文件不存在 {path}"
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+def _bash(args: dict, workspace_root: Path = Path(".")) -> str:
+    return run_bash(args["command"])
+
+
+def _read_file(args: dict, workspace_root: Path = Path(".")) -> str:
     limit = args.get("limit", 200)
-    result = "\n".join(lines[:limit])
-    if len(lines) > limit:
-        result += f"\n... (省略 {len(lines) - limit} 行)"
-    return result
+    if type(limit) is not int or limit <= 0:
+        return "Error: limit 必须是正整数"
+    # 同时限制行数和字节数，以免单行文件耗尽内存。
+    with workspace_file(workspace_root, args["path"], "rb") as file:
+        lines = []
+        remaining = MAX_BYTES
+        while len(lines) < limit and remaining:
+            line = file.readline(remaining)
+            if not line:
+                break
+            remaining -= len(line)
+            lines.append(line.decode("utf-8", errors="replace").rstrip("\r\n"))
+        if file.read(1):
+            lines.append("... (已截断)")
+    return "\n".join(lines)
 
-def _write_file(args: dict) -> str:
-    path = Path(args["path"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(args["content"], encoding="utf-8")
-    return f"已写入 {path} ({len(args['content'])} 字节)"
 
-def _edit_file(args: dict) -> str:
-    path = Path(args["path"])
-    if not path.exists():
-        return f"Error: 文件不存在 {path}"
-    text = path.read_text(encoding="utf-8")
-    if args["old_str"] not in text:
-        return f"Error: 未找到要替换的文本"
-    new_text = text.replace(args["old_str"], args["new_str"], 1)
-    path.write_text(new_text, encoding="utf-8")
+def _write_file(args: dict, workspace_root: Path = Path(".")) -> str:
+    data = args["content"].encode("utf-8")
+    with workspace_file(workspace_root, args["path"], "wb") as file:
+        file.write(data)
+    return f"已写入 {args['path']} ({len(data)} 字节)"
+
+
+def _edit_file(args: dict, workspace_root: Path = Path(".")) -> str:
+    if not args["old_str"]:
+        return "Error: 需要普通文件和非空 old_str"
+    # 读写共用一个已验证的文件描述符，避免编辑时重新按路径打开。
+    with workspace_file(workspace_root, args["path"], "r+b") as file:
+        data = file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            return "Error: 文件过大"
+        # 编辑时拒绝损坏的 UTF-8，避免替换字符被写回原文件。
+        text = data.decode("utf-8")
+        if args["old_str"] not in text:
+            return "Error: 未找到要替换的文本"
+        replacement = text.replace(args["old_str"], args["new_str"], 1).encode("utf-8")
+        file.seek(0)
+        file.write(replacement)
+        file.truncate()
     return "编辑成功"
 
 
@@ -118,7 +144,7 @@ TOOL_REGISTRY: dict[str, ToolDef] = {
     t.name: t for t in [
         ToolDef(
             name="bash",
-            description="执行 shell 命令，返回 stdout+stderr",
+            description="白名单命令：python --version 或 echo TEXT",
             schema={
                 "type": "object",
                 "properties": {"command": {"type": "string", "description": "要执行的命令"}},
@@ -185,33 +211,41 @@ def get_openai_schemas() -> list[dict]:
             "function": {
                 "name": t.name,
                 "description": t.description,
-                "parameters": t.schema,
+                "parameters": deepcopy(t.schema),
             },
         }
         for t in TOOL_REGISTRY.values()
     ]
 
 
-def dispatch(name: str, args: dict) -> str:
+def dispatch(name: str, args: dict, workspace_root: Path = Path(".")) -> str:
     """
     工具分发（对应 Tool.ts 的 call() 方法）。
     根据工具名找到实现，做权限检查，执行，返回结果字符串。
     """
-    tool = TOOL_REGISTRY.get(name)
+    tool = TOOL_REGISTRY.get(name) if isinstance(name, str) else None
     if not tool:
         return f"Error: 未知工具 '{name}'"
+    if not isinstance(args, dict) or not args.keys() >= set(tool.schema["required"]):
+        return "Error: 缺少必填参数"
+    types = {"string": str, "integer": int}
+    for key, value in args.items():
+        spec = tool.schema["properties"].get(key)
+        if not spec or type(value) is not types[spec["type"]]:
+            return f"Error: 无效参数 {key}"
     if tool.needs_permission and not ask_permission(name, args):
         return "Error: 用户拒绝了权限请求"
     try:
-        return tool.execute(args)
-    except Exception as e:
-        return f"Error: {e}"
+        return tool.execute(args, workspace_root)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return f"Error: {exc}"
 
 
 # ─────────────────────────────────────────────
 # 演示：打印注册表 + 手动调用几个工具
 # ─────────────────────────────────────────────
 if __name__ == "__main__":
+    configure_output()
     print("═══ 已注册的工具（这是模型看到的 JSON Schema）═══\n")
     for schema in get_openai_schemas():
         f = schema["function"]
@@ -225,12 +259,12 @@ if __name__ == "__main__":
     print("═══ 手动分发工具调用 ═══\n")
 
     # 模拟模型发出的工具调用
-    print("bash: ls -la .")
-    print(dispatch("bash", {"command": "ls -la ."}))
+    print("bash: python --version")
+    print(dispatch("bash", {"command": "python --version"}))
     print()
 
     print("read_file: README.MD (前 5 行)")
-    print(dispatch("read_file", {"path": "README.MD", "limit": 5}))
+    print(dispatch("read_file", {"path": "README.MD", "limit": 5}, Path(__file__).resolve().parents[1]))
     print()
 
     print("未知工具: fly_to_moon")

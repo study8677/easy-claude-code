@@ -24,7 +24,7 @@
 
 ## 一、可逆性优先：Measure Twice, Cut Once
 
-**源码位置**：`src/prompts.ts`（系统 Prompt）
+**源码位置**：`constants/prompts.ts`（系统 Prompt）
 
 这是 Claude Code 最核心的行为准则，也是最容易被忽视的一条。
 

@@ -6,6 +6,14 @@
 
 Claude Code 的扩展点为什么不是一个单一“插件接口”，而是 MCP、hooks、builtin plugins 三套机制并存？
 
+## 离线运行
+
+运行 [`l10_mcp.py`](../../examples/l10_mcp.py)，观察客户端怎样用 `tools/list` 发现工具，再用 `tools/call` 调用工具。模拟服务与客户端在同一进程内运行。
+
+```bash
+python examples/l10_mcp.py
+```
+
 ## 建议先复习
 
 - `l3-tool-system`

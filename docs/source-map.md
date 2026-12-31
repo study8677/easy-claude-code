@@ -6,45 +6,47 @@
 
 如果你还没抓稳主线，先回到 [学习路径页](./paths/README.md)。如果你是从 example 过来的，先看 [example 到源码的桥接页](./example-source-bridge.md)。
 
+> `claudecode_src/` 是已加入 `.gitignore` 的本地源码镜像。下文的镜像路径仅供本地查阅。
+
 ## 一次请求的完整生命周期
 
 ```mermaid
 flowchart TD
     A([用户输入]) --> B
 
-    subgraph S1[“Step 1 · 启动 / 模式分流”]
-        B[“main.tsx → setup.ts → entrypoints/”]
+    subgraph S1["Step 1 · 启动 / 模式分流"]
+        B["main.tsx → setup.ts → entrypoints/"]
     end
 
-    subgraph S2[“Step 2 · 进入 query / queryLoop”]
-        C[“QueryEngine.ts → query.ts\nasync function* query()”]
+    subgraph S2["Step 2 · 进入 query / queryLoop"]
+        C["QueryEngine.ts → query.ts<br/>async function* query()"]
     end
 
-    subgraph S3[“Step 3 · 调用模型 / 解析输出”]
-        D[“services/api/claude.ts\nqueryModelWithStreaming”]
+    subgraph S3["Step 3 · 调用模型 / 解析输出"]
+        D["services/api/claude.ts<br/>queryModelWithStreaming"]
     end
 
-    subgraph S4[“Step 4 · 工具执行”]
-        E[“bashPermissions.ts\n语义拒绝 → 规则匹配 → 询问用户”]
+    subgraph S4["Step 4 · 工具执行"]
+        E["bashPermissions.ts<br/>语义拒绝 → 规则匹配 → 询问用户"]
     end
 
-    subgraph S5[“Step 5 · tool_result 回流”]
-        F[“追回消息历史\n同一轮 queryLoop 继续”]
+    subgraph S5["Step 5 · tool_result 回流"]
+        F["追加到消息历史<br/>同一轮 queryLoop 继续"]
     end
 
-    subgraph S6[“Step 6 · 状态 / UI 更新”]
-        G[“REPL.tsx + bootstrap/state.ts”]
+    subgraph S6["Step 6 · 状态 / UI 更新"]
+        G["REPL.tsx + bootstrap/state.ts"]
     end
 
     B --> C
     C --> D
-    D -->|”tool_use”| E
+    D -->|"tool_use"| E
     E --> F
-    F -->|”继续 while true”| D
-    D -->|”end_turn”| G
-    G --> H{下一轮？}
-    H -->|”用户继续输入”| C
-    H -->|”退出”| Z([结束])
+    F -->|"继续 while true"| D
+    D -->|"end_turn"| G
+    G --> H{"Step 7 · 下一轮？"}
+    H -->|"用户继续输入"| C
+    H -->|"退出"| Z([结束])
 ```
 
 ## 怎么使用这份导图
@@ -61,9 +63,9 @@ flowchart TD
 - **输入：** CLI 参数、当前工作目录、配置 / 环境变量、运行模式选择
 - **输出：** 选定 entrypoint、完成基础 setup，并决定是进入交互式会话还是 headless / bridge / 其他运行面
 - **先看文件：**
-- [`claudecode_src/src/main.tsx`](../claudecode_src/src/main.tsx)
-- [`claudecode_src/src/setup.ts`](../claudecode_src/src/setup.ts)
-- [`claudecode_src/src/cli/print.ts`](../claudecode_src/src/cli/print.ts)
+- `claudecode_src/src/main.tsx`
+- `claudecode_src/src/setup.ts`
+- `claudecode_src/src/cli/print.ts`
 
 - **建议先搜的 symbol：**
 - `main`
@@ -80,9 +82,9 @@ flowchart TD
 - **输入：** 已经选好的运行模式、当前 session 状态、用户消息 / 初始消息、工具上下文
 - **输出：** `QueryEngine` 或 REPL 把一次 turn 交给 `query`，并启动 `queryLoop` 这条 async generator 主线
 - **先看文件：**
-- [`claudecode_src/src/QueryEngine.ts`](../claudecode_src/src/QueryEngine.ts)
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/screens/REPL.tsx`](../claudecode_src/src/screens/REPL.tsx)
+- `claudecode_src/src/QueryEngine.ts`
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/screens/REPL.tsx`
 
 - **建议先搜的 symbol：**
 - `QueryEngine`
@@ -100,10 +102,10 @@ flowchart TD
 - **输入：** 当前消息历史、system prompt、模型配置、可用工具集合
 - **输出：** assistant 文本块、`tool_use` 块、stop reason，以及继续下一步所需的事件流
 - **先看文件：**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/services/api/claude.ts`](../claudecode_src/src/services/api/claude.ts)
-- [`claudecode_src/src/tools.ts`](../claudecode_src/src/tools.ts)
-- [`claudecode_src/src/Tool.ts`](../claudecode_src/src/Tool.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/services/api/claude.ts`
+- `claudecode_src/src/tools.ts`
+- `claudecode_src/src/Tool.ts`
 
 - **建议先搜的 symbol：**
 - `queryModelWithStreaming`
@@ -121,10 +123,10 @@ flowchart TD
 - **输入：** `tool_use` blocks、tool registry、permission context、当前工作目录与安全策略
 - **输出：** 工具成功结果、拒绝结果、错误结果，最终都会变成可回流的 `tool_result`
 - **先看文件：**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/tools.ts`](../claudecode_src/src/tools.ts)
-- [`claudecode_src/src/tools/BashTool/bashPermissions.ts`](../claudecode_src/src/tools/BashTool/bashPermissions.ts)
-- [`claudecode_src/src/tools/BashTool/bashSecurity.ts`](../claudecode_src/src/tools/BashTool/bashSecurity.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/tools.ts`
+- `claudecode_src/src/tools/BashTool/bashPermissions.ts`
+- `claudecode_src/src/tools/BashTool/bashSecurity.ts`
 
 - **建议先搜的 symbol：**
 - `canUseTool`
@@ -142,9 +144,9 @@ flowchart TD
 - **输入：** 工具输出、拒绝 / 错误信息、已有 assistant trajectory
 - **输出：** 带 `tool_result` 的用户侧消息、更新后的 turn history，以及下一次模型调用的输入
 - **先看文件：**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/services/api/claude.ts`](../claudecode_src/src/services/api/claude.ts)
-- [`claudecode_src/src/utils/contentArray.ts`](../claudecode_src/src/utils/contentArray.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/services/api/claude.ts`
+- `claudecode_src/src/utils/contentArray.ts`
 
 - **建议先搜的 symbol：**
 - `tool_result`
@@ -162,10 +164,10 @@ Step 5 说的是同一轮控制流怎样继续：工具结果被塞回消息历�
 - **输入：** query events、消息历史、loading / permission / notification 状态、初始消息和命令入口
 - **输出：** 终端 UI 渲染、session state 更新、用户可见的消息 / 工具结果 / 交互提示
 - **先看文件：**
-- [`claudecode_src/src/bootstrap/state.ts`](../claudecode_src/src/bootstrap/state.ts)
-- [`claudecode_src/src/screens/REPL.tsx`](../claudecode_src/src/screens/REPL.tsx)
-- [`claudecode_src/src/components/Messages.tsx`](../claudecode_src/src/components/Messages.tsx)
-- [`claudecode_src/src/history.ts`](../claudecode_src/src/history.ts)
+- `claudecode_src/src/bootstrap/state.ts`
+- `claudecode_src/src/screens/REPL.tsx`
+- `claudecode_src/src/components/Messages.tsx`
+- `claudecode_src/src/history.ts`
 
 - **建议先搜的 symbol：**
 - `DO NOT ADD MORE STATE HERE`
@@ -183,11 +185,11 @@ Step 5 说的是同一轮控制流怎样继续：工具结果被塞回消息历�
 - **输入：** stop reason、累积 history、context trimming / prompt cache 状态、memory extraction 触发条件
 - **输出：** 进入下一轮用户输入、完成收尾后退出，或在后台做 memory / context 维护
 - **先看文件：**
-- [`claudecode_src/src/query.ts`](../claudecode_src/src/query.ts)
-- [`claudecode_src/src/constants/prompts.ts`](../claudecode_src/src/constants/prompts.ts)
-- [`claudecode_src/src/utils/context.ts`](../claudecode_src/src/utils/context.ts)
-- [`claudecode_src/src/memdir/memdir.ts`](../claudecode_src/src/memdir/memdir.ts)
-- [`claudecode_src/src/services/extractMemories/extractMemories.ts`](../claudecode_src/src/services/extractMemories/extractMemories.ts)
+- `claudecode_src/src/query.ts`
+- `claudecode_src/src/constants/prompts.ts`
+- `claudecode_src/src/utils/context.ts`
+- `claudecode_src/src/memdir/memdir.ts`
+- `claudecode_src/src/services/extractMemories/extractMemories.ts`
 
 - **建议先搜的 symbol：**
 - `SYSTEM_PROMPT_DYNAMIC_BOUNDARY`

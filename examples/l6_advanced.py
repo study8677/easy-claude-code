@@ -36,11 +36,16 @@ Layer 6 — 高级机制：技能 / 多 Agent 协调 / 费用追踪
   4. 先开 `tools/SyntheticOutputTool/*` 和 `coordinator/coordinatorMode.ts`
 """
 
+import io
 import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
+try:
+    from examples._safety import workspace_file
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _safety import workspace_file
 
 # ═══════════════════════════════════════════════════════
 # Part 1 — 技能系统（对应 skills/loadSkillsDir.ts）
@@ -77,26 +82,37 @@ def parse_skill(markdown: str) -> Skill | None:
       ---
       (提示词正文)
     """
-    if not markdown.strip().startswith("---"):
+    parts = re.split(r"^---[ \t]*\r?$", markdown.strip(), maxsplit=2, flags=re.MULTILINE)
+    if len(parts) != 3 or parts[0]:
         return None
 
-    parts = markdown.split("---", 2)
-    if len(parts) < 3:
-        return None
+    # 只演示标量和工具列表，真实实现使用完整 YAML 解析器。
+    def unquote(value: str) -> str:
+        value = value.strip()
+        if len(value) >= 2 and value[0] in "'\"" and value[0] == value[-1]:
+            return value[1:-1]
+        return value
 
-    # 极简 YAML 解析（真实代码用 js-yaml）
-    meta: dict[str, Any] = {}
-    for line in parts[1].strip().splitlines():
-        if ":" in line:
-            k, _, v = line.partition(":")
-            meta[k.strip()] = v.strip().strip('"')
-
-    # allowed_tools 是列表格式
-    tools_raw = meta.get("allowed_tools", "")
-    if isinstance(tools_raw, str):
-        tools = re.findall(r"[\w_]+", tools_raw)
-    else:
-        tools = list(tools_raw)
+    meta = {}
+    tools = []
+    in_tools = False
+    for line in parts[1].splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if in_tools and line.startswith("- "):
+            tools.append(unquote(line[2:]))
+            continue
+        key, sep, raw = line.partition(":")
+        if not sep:
+            return None
+        key, raw = key.strip(), raw.strip()
+        in_tools = key == "allowed_tools" and not raw
+        if key == "allowed_tools":
+            values = raw.removeprefix("[").removesuffix("]")
+            tools = [unquote(item) for item in values.split(",") if item.strip()]
+        else:
+            meta[key] = unquote(raw)
 
     return Skill(
         name=meta.get("name", "unnamed"),
@@ -111,11 +127,22 @@ def load_skills_dir(directory: Path) -> dict[str, Skill]:
     对应 loadSkillsDir.ts 的 loadSkillsFromDir()。
     """
     skills = {}
-    if not directory.exists():
+    if not directory.is_dir():
         return skills
-    for md_file in directory.glob("*.md"):
-        skill = parse_skill(md_file.read_text(encoding="utf-8"))
+    for md_file in sorted(directory.glob("*.md")):
+        try:
+            with (
+                workspace_file(directory, md_file.name, "rb") as binary,
+                io.TextIOWrapper(binary, encoding="utf-8") as text,
+            ):
+                skill = parse_skill(text.read())
+        except (OSError, ValueError, RuntimeError) as exc:
+            warnings.warn(f"跳过 {md_file}: {exc}", stacklevel=2)
+            continue
         if skill:
+            if skill.name in skills:
+                warnings.warn(f"重复技能: {skill.name}", stacklevel=2)
+                continue
             skills[skill.name] = skill
     return skills
 
@@ -160,7 +187,7 @@ class CoordinatorAgent:
         task = AgentTask(
             task_id=f"worker-{self._task_counter}",
             description=description,
-            allowed_tools=tools,
+            allowed_tools=tools.copy(),
         )
         self.tasks.append(task)
         print(f"  [coordinator] 生成 Worker {task.task_id}: {description}")
@@ -169,6 +196,12 @@ class CoordinatorAgent:
 
     def run_worker(self, task: AgentTask, mock_result: str):
         """模拟 worker 执行（真实版本会启动完整的 Agent Loop）"""
+        if task.status != "pending" or not any(task is t for t in self.tasks):
+            raise ValueError("任务不属于当前协调器或已执行")
+        if not isinstance(mock_result, str):
+            task.status = "error"
+            task.result = "无效的 worker 返回值"
+            return
         task.status = "running"
         print(f"  [worker {task.task_id}] 执行中...")
         task.result = mock_result      # SyntheticOutputTool 的返回值
@@ -177,8 +210,9 @@ class CoordinatorAgent:
 
     def collect_results(self) -> str:
         """汇总所有 worker 结果（对应 coordinator 读取 SyntheticOutput）"""
-        done = [t for t in self.tasks if t.status == "done"]
-        return "\n".join(f"[{t.task_id}] {t.result}" for t in done)
+        return "\n".join(
+            f"[{task.task_id}] {task.status}: {task.result or ''}" for task in self.tasks
+        )
 
 
 # ═══════════════════════════════════════════════════════
@@ -208,12 +242,14 @@ class CostTracker:
 
     def record(self, input_tokens: int, output_tokens: int):
         """每次 API 响应后调用一次"""
+        if any(type(n) is not int or n < 0 for n in (input_tokens, output_tokens)):
+            raise ValueError("token 数必须是非负整数")
         self.total_input_tokens += input_tokens
         self.total_output_tokens += output_tokens
         self.call_count += 1
 
     def total_cost_usd(self) -> float:
-        prices = MODEL_PRICES.get(self.model, {"input": 0.0, "output": 0.0})
+        prices = MODEL_PRICES[self.model]
         return (
             self.total_input_tokens  * prices["input"] +
             self.total_output_tokens * prices["output"]
@@ -233,6 +269,12 @@ class CostTracker:
 # 演示
 # ═══════════════════════════════════════════════════════
 if __name__ == "__main__":
+    if __package__:
+        from ._terminal import configure_output
+    else:
+        from _terminal import configure_output
+
+    configure_output()
 
     # ── Part 1：技能解析 ──────────────────────────
     print("═══ Part 1：技能系统 ═══\n")
@@ -253,9 +295,9 @@ if __name__ == "__main__":
     w3 = coordinator.spawn_worker("列出 examples/ 目录结构", tools=["bash", "read_file"])
 
     # 并行执行（真实版用 asyncio）
-    coordinator.run_worker(w1, "README 以 9 个可运行示例为主线，配套 paths/layers/source-map 学习材料")
+    coordinator.run_worker(w1, "README 以 10 个可运行示例为主线，配套 paths/layers/source-map 学习材料")
     coordinator.run_worker(w2, "所有 Python 文件语法检查通过")
-    coordinator.run_worker(w3, "examples/ 包含 l1~l9 共 9 个示例文件")
+    coordinator.run_worker(w3, "examples/ 包含 l1~l10 共 10 个示例文件")
 
     print(f"\n[coordinator] 汇总结果:\n{coordinator.collect_results()}")
     print()

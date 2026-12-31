@@ -33,19 +33,16 @@ P2 帮你建立了“单轮如何推进”的直觉；P3 的目标是把这条�
 
 ## 先跑哪个 example
 
-先回到最贴主线的 example：
+打开源码前，先对比 L2 的工具调用和 L8 的事件顺序。
+
+离线演示只需 Python 3.10+ 标准库。`--mock` 无需 API Key 或 `openai`，`--non-interactive` 运行一次后退出。
 
 ```bash
-python examples/l2_agent_loop.py
+python examples/l2_agent_loop.py --mock --non-interactive
+python examples/l8_streaming.py --mock --non-interactive
 ```
 
-如果你有 API Key，再补：
-
-```bash
-python examples/l8_streaming.py
-```
-
-这里跑 example 的目的不是学新概念，而是让你在打开真实源码前重新抓稳主线节奏。
+如需在线运行，先执行 `pip install -e ".[live]"`，在环境变量或可选的 `.env`（由 `python-dotenv` 加载）中设置 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`，然后去掉 `--mock`。可用 `OPENAI_BASE_URL` 指定兼容服务地址。
 
 ## 再读哪篇 layer
 
