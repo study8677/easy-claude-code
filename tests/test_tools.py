@@ -95,9 +95,55 @@ class ToolTests(unittest.TestCase):
         (self.workspace / "sub").mkdir()
         # Exercise the Windows component checks on POSIX CI as well.
         with patch.object(_safety, "os", SimpleNamespace(name="nt", path=ntpath)):
-            with self.assertRaisesRegex(ValueError, "非法 Windows 路径"):
-                _safety.workspace_path(self.workspace, "sub/a:b")
+            for path in (
+                "sub/a:b", r"sub\demo:stream", "NUL.txt", "dir/COM1", "aux", "sub/name.", "foo ",
+                "a?b", "a<b", "x\nx", "C:local", r"\\server\share\name", "//server/share/name",
+            ):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "非法 Windows 路径"):
+                    _safety.workspace_path(self.workspace, path)
             self.assertEqual(_safety.workspace_path(self.workspace, "sub/../demo"), self.example)
+
+    def test_hard_links_and_special_files_are_rejected(self):
+        alias = self.workspace / "other"
+        try:
+            alias.hardlink_to(self.example)
+        except OSError as exc:
+            self.skipTest(f"Hard links unavailable: {exc}")
+        self.check_escape("other", "other")
+        self.assertEqual(self.example.read_text(encoding="utf-8"), "你好\nhello\n")
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.workspace / "pipe")
+            with self.assertRaisesRegex(ValueError, "特殊文件"):
+                _safety.workspace_path(self.workspace, "pipe")
+
+    def test_edit_keeps_original_line_endings_and_truncates_old_bytes(self):
+        self.example.write_bytes(b"before\r\nsecond\r\n")
+        with patch.object(tools, "ask_permission", return_value=True):
+            self.call("edit_file", {"path": "demo", "old_str": "before", "new_str": "a"})
+            self.assertEqual(self.example.read_bytes(), b"a\r\nsecond\r\n")
+            self.call("write_file", {"path": "demo", "content": "短"})
+            self.assertEqual(self.example.read_bytes(), "短".encode())
+
+    def test_failed_file_validation_does_not_truncate(self):
+        original = self.example.read_bytes()
+        with (
+            patch.object(tools, "ask_permission", return_value=True),
+            patch("os.fstat", side_effect=OSError("stat failed")) as fstat,
+        ):
+            self.assertTrue(self.call("write_file", {"path": "demo", "content": "new"}).startswith("Error"))
+            self.assertTrue(self.rpc("read_file", {"path": "demo"})["isError"])
+        self.assertEqual(fstat.call_count, 2)
+        for call in fstat.call_args_list:
+            with self.assertRaises(OSError):
+                os.fstat(call.args[0])
+        self.assertEqual(self.example.read_bytes(), original)
+
+    def test_mcp_listing_is_sorted_bounded_and_marks_directories(self):
+        (self.workspace / "a").mkdir()
+        for i in range(25):
+            (self.workspace / f"b{i:02}").touch()
+        listing = self.client.call_tool("list_directory", {}).splitlines()
+        self.assertEqual(listing, ["  a/", *(f"  b{i:02}" for i in range(19))])
 
     def test_symlink_escape(self):
         outside = self.workspace.parent / "outside"

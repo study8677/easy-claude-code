@@ -29,10 +29,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from examples._safety import command_argv, run_bash, workspace_path
+    from examples._safety import command_argv, run_bash, workspace_file
     from examples._terminal import configure_output, read_line
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
-    from _safety import command_argv, run_bash, workspace_path
+    from _safety import command_argv, run_bash, workspace_file
     from _terminal import configure_output, read_line
 
 
@@ -87,14 +87,11 @@ def _bash(args: dict, workspace_root: Path = Path(".")) -> str:
 
 
 def _read_file(args: dict, workspace_root: Path = Path(".")) -> str:
-    path = workspace_path(workspace_root, args["path"])
     limit = args.get("limit", 200)
     if type(limit) is not int or limit <= 0:
         return "Error: limit 必须是正整数"
-    if not path.is_file():
-        return "Error: 文件不存在或不是普通文件"
     # 同时限制行数和字节数，以免单行文件耗尽内存。
-    with path.open("rb") as file:
+    with workspace_file(workspace_root, args["path"], "rb") as file:
         lines = []
         remaining = MAX_BYTES
         while len(lines) < limit and remaining:
@@ -109,27 +106,28 @@ def _read_file(args: dict, workspace_root: Path = Path(".")) -> str:
 
 
 def _write_file(args: dict, workspace_root: Path = Path(".")) -> str:
-    path = workspace_path(workspace_root, args["path"])
     data = args["content"].encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    return f"已写入 {path} ({len(data)} 字节)"
+    with workspace_file(workspace_root, args["path"], "wb") as file:
+        file.write(data)
+    return f"已写入 {args['path']} ({len(data)} 字节)"
 
 
 def _edit_file(args: dict, workspace_root: Path = Path(".")) -> str:
-    path = workspace_path(workspace_root, args["path"])
-    if not path.is_file() or not args["old_str"]:
+    if not args["old_str"]:
         return "Error: 需要普通文件和非空 old_str"
-    with path.open("rb") as file:
+    # 读写共用一个已验证的文件描述符，避免编辑时重新按路径打开。
+    with workspace_file(workspace_root, args["path"], "r+b") as file:
         data = file.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        return "Error: 文件过大"
-    # 编辑时拒绝损坏的 UTF-8，避免替换字符被写回原文件。
-    text = data.decode("utf-8")
-    if args["old_str"] not in text:
-        return "Error: 未找到要替换的文本"
-    new_text = text.replace(args["old_str"], args["new_str"], 1)
-    path.write_bytes(new_text.encode("utf-8"))
+        if len(data) > MAX_BYTES:
+            return "Error: 文件过大"
+        # 编辑时拒绝损坏的 UTF-8，避免替换字符被写回原文件。
+        text = data.decode("utf-8")
+        if args["old_str"] not in text:
+            return "Error: 未找到要替换的文本"
+        replacement = text.replace(args["old_str"], args["new_str"], 1).encode("utf-8")
+        file.seek(0)
+        file.write(replacement)
+        file.truncate()
     return "编辑成功"
 
 

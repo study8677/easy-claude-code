@@ -36,10 +36,16 @@ Layer 6 — 高级机制：技能 / 多 Agent 协调 / 费用追踪
   4. 先开 `tools/SyntheticOutputTool/*` 和 `coordinator/coordinatorMode.ts`
 """
 
+import io
 import re
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    from examples._safety import workspace_file
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _safety import workspace_file
 
 # ═══════════════════════════════════════════════════════
 # Part 1 — 技能系统（对应 skills/loadSkillsDir.ts）
@@ -121,12 +127,16 @@ def load_skills_dir(directory: Path) -> dict[str, Skill]:
     对应 loadSkillsDir.ts 的 loadSkillsFromDir()。
     """
     skills = {}
-    if not directory.exists():
+    if not directory.is_dir():
         return skills
     for md_file in sorted(directory.glob("*.md")):
         try:
-            skill = parse_skill(md_file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError) as exc:
+            with (
+                workspace_file(directory, md_file.name, "rb") as binary,
+                io.TextIOWrapper(binary, encoding="utf-8") as text,
+            ):
+                skill = parse_skill(text.read())
+        except (OSError, ValueError, RuntimeError) as exc:
             warnings.warn(f"跳过 {md_file}: {exc}", stacklevel=2)
             continue
         if skill:

@@ -174,6 +174,19 @@ class AdvancedTests(unittest.TestCase):
                 skills = advanced.load_skills_dir(path)
             self.assertEqual(skills, {"run-tests": advanced.parse_skill(advanced.SKILL_EXAMPLE)})
 
+    def test_skills_stay_inside_the_selected_directory(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder) / "skills"
+            directory.mkdir()
+            outside = directory.parent / "other.md"
+            outside.write_text(advanced.SKILL_EXAMPLE, encoding="utf-8")
+            try:
+                (directory / "link.md").symlink_to(outside)
+            except OSError as exc:
+                self.skipTest(f"Symlinks unavailable: {exc}")
+            with self.assertWarns(UserWarning):
+                self.assertEqual(advanced.load_skills_dir(directory), {})
+
     def test_price_and_counts(self):
         tracker = advanced.CostTracker()
         for counts in [(-1, 1), (1, -1), (True, 0), (0.1, 0)]:

@@ -29,14 +29,17 @@ Layer 10 — MCP 协议：外部工具如何进入 Claude Code
   3. 看 claudecode_src/src/tools/MCPTool/ 和 src/services/mcp/
 """
 
+import heapq
+import io
 import json
+import os
 from pathlib import Path
 
 try:
-    from examples._safety import workspace_path
+    from examples._safety import workspace_directory, workspace_file, workspace_path
     from examples._terminal import configure_output
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
-    from _safety import workspace_path
+    from _safety import workspace_directory, workspace_file, workspace_path
     from _terminal import configure_output
 
 
@@ -129,17 +132,21 @@ class MockMCPServer:
             return f"[错误] 未知工具: {name}", True
         try:
             raw = args.get("path", "." if name == "list_directory" else "")
-            path = workspace_path(self._root, raw)
+            if self._root.resolve(strict=True) != self._root:
+                raise ValueError("工作区已改变")
             if name == "read_file":
-                if not path.is_file():
-                    return "[错误] 文件不存在或不是普通文件", True
-                with path.open("r", encoding="utf-8", errors="replace") as file:
+                with (
+                    workspace_file(self._root, raw, "rb") as binary,
+                    io.TextIOWrapper(binary, encoding="utf-8", errors="replace") as file,
+                ):
                     return file.read(1000) or "(空文件)", False
 
+            path = workspace_path(self._root, raw)
             lines = []
-            for entry in sorted(path.iterdir())[:20]:
-                tag = "/" if not entry.is_symlink() and entry.is_dir() else ""
-                lines.append(f"  {entry.name}{tag}")
+            with workspace_directory(self._root, path) as directory, os.scandir(directory) as entries:
+                for entry in heapq.nsmallest(20, entries, key=lambda item: item.name):
+                    tag = "/" if entry.is_dir(follow_symlinks=False) else ""
+                    lines.append(f"  {entry.name}{tag}")
             return "\n".join(lines) or "(空目录)", False
         except (OSError, ValueError, RuntimeError) as exc:
             return f"[错误] {exc}", True
