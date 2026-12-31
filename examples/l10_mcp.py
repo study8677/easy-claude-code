@@ -146,10 +146,20 @@ class MockMCPServer:
 
             path = workspace_path(self._root, raw)
             lines = []
+            total = 0
+
+            def entry_name(entry):
+                nonlocal total
+                total += 1
+                return entry.name
+
             with workspace_directory(self._root, path) as directory, os.scandir(directory) as entries:
-                for entry in heapq.nsmallest(20, entries, key=lambda item: item.name):
+                for entry in heapq.nsmallest(20, entries, key=entry_name):
                     tag = "/" if entry.is_dir(follow_symlinks=False) else ""
                     lines.append(f"  {entry.name}{tag}")
+            omitted = total - len(lines)
+            if omitted > 0:
+                lines.append(f"  … (省略 {omitted} 项)")
             return "\n".join(lines) or "(空目录)", False
         except (OSError, ValueError, RuntimeError) as exc:
             return f"[错误] {exc}", True

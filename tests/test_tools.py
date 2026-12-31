@@ -5,7 +5,7 @@ import re
 import sys
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -138,13 +138,6 @@ class ToolTests(unittest.TestCase):
                 os.fstat(call.args[0])
         self.assertEqual(self.example.read_bytes(), original)
 
-    def test_mcp_listing_is_sorted_bounded_and_marks_directories(self):
-        (self.workspace / "a").mkdir()
-        for i in range(25):
-            (self.workspace / f"b{i:02}").touch()
-        listing = self.client.call_tool("list_directory", {}).splitlines()
-        self.assertEqual(listing, ["  a/", *(f"  b{i:02}" for i in range(19))])
-
     def test_symlink_escape(self):
         outside = self.workspace.parent / "outside"
         outside.write_text("ok", encoding="utf-8")
@@ -253,6 +246,34 @@ class ToolTests(unittest.TestCase):
                 self.assertTrue(tools.is_dangerous(command))
                 self.assertTrue(self.call("bash", {"command": command}).startswith("Error"))
             self.assertEqual(self.call("bash", {"command": "echo 你好"}), "你好")
+
+
+class MCPListingTests(unittest.TestCase):
+    def test_listing_boundaries(self):
+        for size in (0, 19, 20, 21, 45):
+            with self.subTest(size=size):
+                entries = [
+                    SimpleNamespace(name=f"item{i:02}", is_dir=Mock(return_value=i == 0))
+                    for i in reversed(range(size))
+                ]
+                root = Mock(spec=Path)
+                root.resolve.return_value = root
+                with (
+                    patch.object(mcp, "workspace_path", return_value=root),
+                    patch.object(mcp, "workspace_directory", return_value=nullcontext(root)),
+                    patch.object(mcp.os, "scandir", return_value=nullcontext(iter(entries))),
+                ):
+                    client = mcp.MockMCPClient(mcp.MockMCPServer())
+                    listing = client.call_tool("list_directory", {}).splitlines()
+
+                expected = [f"  item{i:02}" for i in range(min(size, 20))]
+                if expected:
+                    expected[0] += "/"
+                else:
+                    expected.append("(空目录)")
+                if size > 20:
+                    expected.append(f"  … (省略 {size - 20} 项)")
+                self.assertEqual(listing, expected)
 
 
 class PermissionTests(unittest.TestCase):
