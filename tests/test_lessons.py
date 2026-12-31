@@ -205,6 +205,25 @@ class StoreTests(unittest.TestCase):
             thread.join()
         self.assertEqual(store.get().cost_usd, 200)
 
+    def test_failed_updater_preserves_last_undo_step(self):
+        change = Mock()
+        initial = state.AppState(model="initial")
+        updated = state.AppState(model="updated")
+        store = state.AppStateStore(initial, on_change=change)
+        store.set(lambda _: updated)
+        change.reset_mock()
+
+        def boom(_):
+            raise RuntimeError("updater failed")
+
+        with self.assertRaisesRegex(RuntimeError, "updater failed"):
+            store.set(boom)
+
+        self.assertEqual(store.get(), updated)
+        change.assert_not_called()
+        self.assertTrue(store.undo())
+        self.assertEqual(store.get(), initial)
+        change.assert_called_once_with(updated, initial)
 
 class AdvancedTests(unittest.TestCase):
     def test_yaml_subset(self):
