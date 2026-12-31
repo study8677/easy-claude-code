@@ -164,6 +164,40 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.get().messages[0]["content"][0]["content"], "original")
         self.assertFalse(store.undo())
 
+    def test_failed_updater_preserves_last_successful_undo(self):
+        def snapshot(value):
+            return state.AppState(messages=({"role": "tool", "content": [{"content": value}]},))
+
+        def content(value):
+            return value.messages[0]["content"][0]["content"]
+
+        observed = []
+
+        def callback(old, new):
+            observed.append((content(old), content(new)))
+
+        store = state.AppStateStore(snapshot("A"), on_change=callback, max_history=1)
+        store.set(lambda _: snapshot("B"))
+        self.assertEqual(content(store.get()), "B")
+        self.assertEqual(observed, [("A", "B")])
+
+        class UpdaterFailure(Exception):
+            pass
+
+        def failing_updater(current):
+            current.messages[0]["content"][0]["content"] = "mutated"
+            raise UpdaterFailure("updater failed")
+
+        with self.assertRaises(UpdaterFailure):
+            store.set(failing_updater)
+
+        # The failed updater mutated its snapshot but never committed or notified.
+        self.assertEqual(content(store.get()), "B")
+        self.assertEqual(observed, [("A", "B")])
+        self.assertTrue(store.undo())
+        self.assertEqual(content(store.get()), "A")
+        self.assertFalse(store.undo())
+
     def test_change_callback_cannot_mutate_nested_old_or_new_state(self):
         for argument in ("old", "new"):
             with self.subTest(argument=argument):
