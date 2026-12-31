@@ -127,6 +127,32 @@ class StoreTests(unittest.TestCase):
         change.assert_called_with(cleared, previous)
         self.assertEqual(store.get(), previous)
 
+    def test_bounded_undo_history(self):
+        a, b, c, d = [state.AppState(model=name) for name in "ABCD"]
+        for capacity, restored in [(0, []), (1, [c]), (2, [c, b])]:
+            with self.subTest(max_history=capacity):
+                changes = []
+                store = state.AppStateStore(
+                    a, on_change=lambda old, new: changes.append((old, new)), max_history=capacity
+                )
+                for snapshot in (b, c, d):
+                    store.set(lambda _, new=snapshot: new)
+                self.assertEqual(store.get(), d)
+                expected = [(a, b), (b, c), (c, d)]
+                self.assertEqual(changes, expected)
+
+                current = d
+                for previous in restored:
+                    self.assertTrue(store.undo())
+                    self.assertEqual(store.get(), previous)
+                    expected.append((current, previous))
+                    self.assertEqual(changes, expected)
+                    current = previous
+
+                self.assertFalse(store.undo())
+                self.assertEqual(store.get(), current)
+                self.assertEqual(changes, expected)
+
     def test_nested_data_cannot_mutate_snapshots(self):
         store = state.AppStateStore(state.AppState(), max_history=1)
         state.add_tool_result(store, "id", "original")
