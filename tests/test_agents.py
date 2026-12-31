@@ -16,9 +16,9 @@ from examples import l8_streaming as streaming
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def response(text=None, calls=()):
+def response(text=None, calls=(), finish=None):
     message = Obj(content=text, tool_calls=[Mock(model_dump=Mock(return_value=call)) for call in calls])
-    return Obj(choices=[Obj(message=message)])
+    return Obj(choices=[Obj(message=message, finish_reason=finish or ("tool_calls" if calls else "stop"))])
 
 
 def chunk(text=None, calls=(), finish=None):
@@ -118,6 +118,10 @@ if os.environ != before or threading.active_count() != 1:
         ):
             _model.get_client()
             sdk.OpenAI.assert_called_once_with(api_key="deep", base_url="https://api.deepseek.com/v1")
+            for blank in ("", "  "):
+                os.environ.update(OPENAI_API_KEY=" other ", OPENAI_BASE_URL=blank)
+                _model.get_client()
+                sdk.OpenAI.assert_called_with(api_key="other", base_url="https://api.openai.com/v1")
             os.environ.update(OPENAI_API_KEY="other", OPENAI_BASE_URL="https://example.invalid/v1")
             _model.get_client(asynchronous=True)
             sdk.AsyncOpenAI.assert_called_once_with(api_key="other", base_url="https://example.invalid/v1")
@@ -139,6 +143,39 @@ if os.environ != before or threading.active_count() != 1:
 
 
 class SyncTests(unittest.TestCase):
+    def test_invalid_reply_never_dispatches_or_changes_history(self):
+        call = {"id": "a", "function": {"name": "bash", "arguments": '{"command":"echo hi"}'}}
+        client = Mock()
+        for reply in [
+            response("partial", finish="length"),
+            response(calls=[call], finish="length"),
+            response(calls=[call], finish="stop"),
+            response(finish="tool_calls"),
+            response(calls=[call, call]),
+            response(calls=[call, {**call, "id": "b", "type": "other"}]),
+            response(calls=[{**call, "id": " "}]),
+            response(calls=[{**call, "id": str(i)} for i in range(100)]),
+        ]:
+            with self.subTest(reply=reply), patch.object(sync, "run_bash") as run:
+                client.chat.completions.create.return_value = reply
+                history = []
+                self.assertIn("API Error", sync.query_loop(history, client=client, max_turns=1))
+                run.assert_not_called()
+                self.assertEqual(history, [])
+
+    def test_interrupted_tool_batch_does_not_leave_unpaired_calls(self):
+        client = Mock()
+        calls = [{"id": i, "function": {"name": "bash", "arguments": '{"command":"echo hi"}'}} for i in "ab"]
+        client.chat.completions.create.return_value = response(calls=calls)
+        history = []
+        with (
+            redirect_stdout(io.StringIO()),
+            patch.object(sync, "run_bash", side_effect=["hi", KeyboardInterrupt]),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            sync.query_loop(history, client=client)
+        self.assertEqual(history, [])
+
     def test_mock_each_query_without_process(self):
         history = []
         with (
@@ -193,6 +230,77 @@ class SyncTests(unittest.TestCase):
 
 
 class StreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_stream_never_dispatches_or_changes_history(self):
+        client = Mock()
+        call = (0, "a", "bash", '{"command":"echo hi"}')
+        for items in [
+            [chunk("ok", finish="stop"), chunk("extra")],
+            [chunk(finish="tool_calls")],
+            [chunk(calls=[call], finish="stop")],
+            [chunk(calls=[call, (1, *call[1:])], finish="tool_calls")],
+            [chunk(calls=[(0, "a", "bash", " " * 8193)], finish="tool_calls")],
+            *(
+                [chunk(calls=[(index, *call[1:])], finish="tool_calls")]
+                for index in [-1, True, "0", None, 1]
+            ),
+        ]:
+            with self.subTest(items=items), patch.object(streaming, "run_bash_async") as run:
+                client.chat.completions.create = AsyncMock(return_value=chunks(*items))
+                history = []
+                events = await consume(history, client=client, max_turns=1)
+                self.assertEqual(events[-1]["type"], "error")
+                self.assertFalse(any(e["type"].startswith("tool_") for e in events))
+                run.assert_not_awaited()
+                self.assertEqual(history, [])
+
+    async def test_abort_during_pending_request_or_read_closes_stream(self):
+        for stage in ["create", "read"]:
+            with self.subTest(stage=stage):
+                abort, waiting, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+                async def stall(waiting=waiting, closed=closed, **kwargs):
+                    waiting.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        closed.set()
+
+                class Stream:
+                    def __aiter__(self):
+                        return self
+
+                    __anext__ = staticmethod(stall)
+                    close = AsyncMock()
+
+                client = Mock()
+                client.chat.completions.create = stall if stage == "create" else AsyncMock(return_value=Stream())
+                history = []
+                task = asyncio.create_task(consume(history, client=client, abort_signal=abort))
+                await asyncio.wait_for(waiting.wait(), 1)
+                abort.set()
+                events = await asyncio.wait_for(task, 1)
+                self.assertTrue(closed.is_set())
+                if stage == "read":
+                    Stream.close.assert_awaited_once()
+                self.assertEqual(events[-1], streaming.event_error("用户取消"))
+                self.assertEqual(history, [])
+
+    async def test_abort_at_tool_result_stops_batch_before_next_event(self):
+        abort = asyncio.Event()
+        history = []
+        client = Mock()
+        calls = [(i, str(i), "bash", '{"command":"echo hi"}') for i in range(2)]
+        client.chat.completions.create = AsyncMock(return_value=chunks(chunk(calls=calls, finish="tool_calls")))
+        types = []
+        with patch.object(streaming, "run_bash_async", return_value="hi") as run:
+            async for event in streaming.query_loop(history, abort, client=client):
+                types.append(event["type"])
+                if event["type"] == "tool_result":
+                    abort.set()
+            run.assert_awaited_once()
+        self.assertEqual(types, ["stream_request_start", "tool_use", "tool_result", "error"])
+        self.assertEqual(history, [])
+
     async def test_empty_finish_reason_continues_stream(self):
         client = Mock()
         client.chat.completions.create = AsyncMock(

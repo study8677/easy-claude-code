@@ -52,11 +52,33 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing, nullcontext, suppress
 
 try:
-    from examples._model import TOOLS, api_key, cli_options, get_client, model_name, parse_command
+    from examples._model import (
+        MAX_ARGUMENTS,
+        MAX_TOOL_CALLS,
+        TOOLS,
+        api_key,
+        cli_options,
+        get_client,
+        model_name,
+        parse_command,
+        validate_calls,
+        validate_finish,
+    )
     from examples._safety import command_argv
     from examples._terminal import configure_output
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
-    from _model import TOOLS, api_key, cli_options, get_client, model_name, parse_command
+    from _model import (
+        MAX_ARGUMENTS,
+        MAX_TOOL_CALLS,
+        TOOLS,
+        api_key,
+        cli_options,
+        get_client,
+        model_name,
+        parse_command,
+        validate_calls,
+        validate_finish,
+    )
     from _safety import command_argv
     from _terminal import configure_output
 
@@ -81,26 +103,57 @@ async def live_api_call(client, messages):
     )
     try:
         finished = False
+        has_calls = False
         async for chunk in stream:
             if not chunk.choices:  # usage-only chunk
                 continue
+            if finished:
+                raise ValueError("模型流结束后仍有回复")
             choice = chunk.choices[0]
             delta = choice.delta
             fragments = []
             for call in delta.tool_calls or []:
+                if getattr(call, "type", None) not in (None, "function"):
+                    raise ValueError("无效的工具调用类型")
                 fn = call.function
                 fragments.append((call.index, call.id or "", (fn.name or "") if fn else "",
                                   (fn.arguments or "") if fn else ""))
+            has_calls = has_calls or bool(fragments)
             yield delta.content or "", fragments
             if choice.finish_reason:
-                if choice.finish_reason not in {"stop", "tool_calls"}:
-                    raise ValueError(f"未完成的回复: {choice.finish_reason}")
+                validate_finish(choice.finish_reason, has_calls)
                 finished = True
         if not finished:
             raise ValueError("模型流提前结束")
     finally:
         if hasattr(stream, "close"):
             await stream.close()
+        elif hasattr(stream, "aclose"):
+            await stream.aclose()
+
+
+async def read_chunks(stream, abort_signal):
+    """等待首个响应或下一块时也能取消。先结束读取任务，再关闭生成器。"""
+    async with aclosing(stream):
+        if abort_signal is None:
+            async for chunk in stream:
+                yield chunk
+            return
+        while not abort_signal.is_set():
+            read = asyncio.create_task(anext(stream))
+            abort = asyncio.create_task(abort_signal.wait())
+            try:
+                await asyncio.wait((read, abort), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                read.cancel()
+                abort.cancel()
+                await asyncio.gather(read, abort, return_exceptions=True)
+            if abort_signal.is_set():
+                return
+            try:
+                yield read.result()
+            except StopAsyncIteration:
+                return
 
 
 # ─────────────────────────────────────────────────────────────
@@ -202,33 +255,36 @@ async def query_loop(
             calls = {}
             stream = mock_api_call(turn) if dry_run else live_api_call(model, messages)
             try:
-                async with aclosing(stream):
-                    async for chunk, fragments in stream:
-                        if abort_signal and abort_signal.is_set():
-                            yield event_error("用户取消")
-                            return
+                async with aclosing(read_chunks(stream, abort_signal)) as chunks:
+                    async for chunk, fragments in chunks:
                         if chunk:
                             if not isinstance(chunk, str):
                                 raise ValueError("无效的文字增量")
                             text.append(chunk)
                             yield event_text(chunk)
                         for index, call_id, name, args in fragments:
+                            if type(index) is not int or not 0 <= index < MAX_TOOL_CALLS:
+                                raise ValueError("无效的工具调用序号")
                             call = calls.setdefault(index, {
                                 "id": "", "type": "function", "function": {"name": "", "arguments": ""},
                             })
+                            if len(call["function"]["arguments"]) + len(args) > MAX_ARGUMENTS:
+                                raise ValueError("工具参数过长")
                             call["id"] += call_id
                             call["function"]["name"] += name
                             call["function"]["arguments"] += args
-                if any(not call["id"] or not call["function"]["name"] for call in calls.values()):
-                    raise ValueError("工具调用不完整")
+                if abort_signal and abort_signal.is_set():
+                    yield event_error("用户取消")
+                    return
+                if sorted(calls) != list(range(len(calls))):
+                    raise ValueError("工具调用序号不连续")
+                ordered = [calls[i] for i in range(len(calls))]
+                validate_calls(ordered)
             except Exception as exc:
                 message = str(exc)
                 yield event_error(message, withheld=any(k in message.lower() for k in ("max_tokens", "length")))
                 return
 
-            if abort_signal and abort_signal.is_set():
-                yield event_error("用户取消")
-                return
             reply = {"role": "assistant", "content": "".join(text)}
             if not calls:
                 messages.append(reply)
@@ -236,7 +292,7 @@ async def query_loop(
                 return
 
             # 整组写入历史，避免取消时留下没有对应结果的工具调用。
-            reply["tool_calls"] = [calls[i] for i in sorted(calls)]
+            reply["tool_calls"] = ordered
             results = []
             for call in reply["tool_calls"]:
                 name = call["function"]["name"]
@@ -254,6 +310,9 @@ async def query_loop(
                     return
                 results.append({"role": "tool", "tool_call_id": call["id"], "content": result})
                 yield event_tool_result(name, result, call["id"])
+                if abort_signal and abort_signal.is_set():
+                    yield event_error("用户取消")
+                    return
             messages.extend([reply, *results])
     yield event_error("Max turns exceeded")
 

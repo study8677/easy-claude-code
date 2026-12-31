@@ -35,11 +35,29 @@ from contextlib import nullcontext
 from copy import deepcopy
 
 try:
-    from examples._model import TOOLS, api_key, cli_options, get_client, model_name, parse_command
+    from examples._model import (
+        TOOLS,
+        api_key,
+        cli_options,
+        get_client,
+        model_name,
+        parse_command,
+        validate_calls,
+        validate_finish,
+    )
     from examples._safety import run_bash
     from examples._terminal import configure_output
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
-    from _model import TOOLS, api_key, cli_options, get_client, model_name, parse_command
+    from _model import (
+        TOOLS,
+        api_key,
+        cli_options,
+        get_client,
+        model_name,
+        parse_command,
+        validate_calls,
+        validate_finish,
+    )
     from _safety import run_bash
     from _terminal import configure_output
 
@@ -103,16 +121,18 @@ def query_loop(messages: list, dry_run: bool | None = None, max_turns: int = 10,
                     response = model.chat.completions.create(model=model_name(), messages=messages, tools=TOOLS)
                     if not response.choices:
                         raise ValueError("缺少 choices")
-                    message = response.choices[0].message
+                    choice = response.choices[0]
+                    message = choice.message
+                    validate_finish(choice.finish_reason, bool(message.tool_calls))
+                    if message.tool_calls is not None and not isinstance(message.tool_calls, list):
+                        raise ValueError("无效的工具调用列表")
                     reply = {"content": message.content,
                              "tool_calls": [tc.model_dump() for tc in message.tool_calls or []]}
-                text = reply.get("content") or ""
+                text = "" if reply.get("content") is None else reply["content"]
                 calls = reply.get("tool_calls") or []
                 if not isinstance(text, str) or not isinstance(calls, list):
                     raise ValueError("无效的模型回复")
-                for call in calls:
-                    if not isinstance(call["id"], str) or not call["id"] or not isinstance(call["function"], dict):
-                        raise ValueError("无效的工具调用")
+                validate_calls(calls)
             except Exception as exc:
                 return f"API Error: {exc}"
 
@@ -121,8 +141,8 @@ def query_loop(messages: list, dry_run: bool | None = None, max_turns: int = 10,
                 messages.append({"role": "assistant", "content": text})
                 return text or "(空响应)"
 
-            # Step 3：记录 assistant 发起的全部工具调用。
-            messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+            # Step 3：暂存整轮，避免中断时写入没有对应结果的工具调用。
+            batch = [{"role": "assistant", "content": text, "tool_calls": calls}]
 
             # Step 4：每个调用都配对一个 tool 结果，包括参数错误。
             for call in calls:
@@ -133,9 +153,10 @@ def query_loop(messages: list, dry_run: bool | None = None, max_turns: int = 10,
                 except ValueError as exc:
                     result = f"Error: {exc}"
                 print(f"  ← 工具结果: {result[:100]}")
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+                batch.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
             # Step 5：模型看到工具结果，决定继续调用还是结束。
+            messages.extend(batch)
     return "Max turns exceeded"
 
 
