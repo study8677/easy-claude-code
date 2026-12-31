@@ -216,6 +216,17 @@ class ContextTests(unittest.TestCase):
             with self.subTest(encoding=encoding), redirect_stdout(Mock(encoding=encoding)):
                 self.assertIn(empty * 30, manager.status([], no_color=True))
 
+    def test_compact_status_matches_exact_threshold_when_percent_rounds(self):
+        manager = context.ContextWindowManager()
+        self.assertEqual(manager.usable, 56_000)
+        for used, due in [(47_488, False), (47_599, False), (47_600, True), (47_601, True)]:
+            with self.subTest(used=used), patch.object(context, "estimate_tokens", return_value=used):
+                self.assertEqual(manager.should_compact([]), due)
+                line = manager.status([], no_color=True)
+                self.assertIn("85%", line)
+                self.assertTrue(line.endswith("compact due" if due else "below compact threshold"))
+                self.assertNotIn("\033", line)
+
     def test_short_histories_never_grow(self):
         history = [{"role": role, "content": "x"} for role in ["user", "assistant"] * 3]
         for length in range(7):

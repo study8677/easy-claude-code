@@ -122,7 +122,8 @@ class ContextWindowManager:
         if not no_color and use_color(sys.stdout):
             color = 31 if ratio >= COMPACT_THRESHOLD else 33 if ratio > 0.6 else 32
             bar = f"\033[{color}m{bar}\033[0m"
-        return f"  Context: [{bar}] {ratio:.0%}  ({used:,} / {self.usable:,} tokens)"
+        threshold_status = "compact due" if ratio >= COMPACT_THRESHOLD else "below compact threshold"
+        return f"  Context: [{bar}] {ratio:.0%}  ({used:,} / {self.usable:,} tokens)  - {threshold_status}"
 
 
 # ─────────────────────────────────────────────────────────────
