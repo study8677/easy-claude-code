@@ -164,6 +164,24 @@ class ToolTests(unittest.TestCase):
         for path in [0, None, True, "", "\0"]:
             self.assertTrue(self.rpc("list_directory", {"path": path})["isError"])
 
+    def test_mcp_read_preview_limits(self):
+        for length in (200, 201, 999, 1000, 1001, 4500):
+            with self.subTest(length=length):
+                content = ("字" * length).encode()
+                output = io.StringIO()
+                with (
+                    patch.object(mcp.os, "scandir"),
+                    patch.object(mcp, "workspace_file", side_effect=[io.BytesIO(content), FileNotFoundError]),
+                    redirect_stdout(output),
+                ):
+                    mcp.demo()
+                display = output.getvalue()
+                self.assertIn("字" * 200 + "\n", display)
+                self.assertEqual("工具结果共" in display, length > 200)
+                if length > 200:
+                    self.assertIn(f"工具结果共 {min(length, 1000)} 字符", display)
+                self.assertEqual("文件可能还有更多内容" in display, length >= 1000)
+
     def test_mcp_tool_and_protocol_errors(self):
         self.assertFalse(self.rpc("read_file", {"path": "demo"})["isError"])
         for name in ["unknown", "read_file"]:
