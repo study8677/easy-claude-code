@@ -164,6 +164,33 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.get().messages[0]["content"][0]["content"], "original")
         self.assertFalse(store.undo())
 
+    def test_change_callback_cannot_mutate_nested_old_or_new_state(self):
+        for argument in ("old", "new"):
+            with self.subTest(argument=argument):
+                observed = []
+
+                def snapshot(value):
+                    return state.AppState(messages=({"role": "tool", "content": [{"content": value}]},))
+
+                def content(value):
+                    return value.messages[0]["content"][0]["content"]
+
+                def callback(old, new, log=observed, mutate=argument):
+                    log.append((content(old), content(new)))
+                    target = old if mutate == "old" else new
+                    target.messages[0]["content"][0]["content"] = "callback mutation"
+
+                initial, updated = snapshot("before"), snapshot("after")
+                store = state.AppStateStore(initial, on_change=callback)
+                store.set(lambda _, new=updated: new)
+                self.assertEqual(observed, [("before", "after")])
+                self.assertEqual(content(store.get()), "after")
+                self.assertTrue(store.undo())
+                self.assertEqual(observed, [("before", "after"), ("after", "before")])
+                self.assertEqual(content(store.get()), "before")
+                self.assertEqual(content(initial), "before")
+                self.assertEqual(content(updated), "after")
+
     def test_atomic_updates(self):
         store = state.AppStateStore(state.AppState())
 
