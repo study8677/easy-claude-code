@@ -11,6 +11,16 @@ def configure_output():
             stream.reconfigure(errors="backslashreplace")
 
 
+def read_line(prompt: str, *, require_tty: bool = False) -> str | None:
+    """普通输入允许管道，权限确认只接受终端。无可用输入时返回 None。"""
+    try:
+        if sys.stdin is None or (require_tty and not sys.stdin.isatty()):
+            return None
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt, OSError, ValueError):
+        return None
+
+
 def use_color(stream) -> bool:
     return (
         stream.isatty()

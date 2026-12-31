@@ -46,7 +46,7 @@ try:
         validate_finish,
     )
     from examples._safety import run_bash
-    from examples._terminal import configure_output
+    from examples._terminal import configure_output, read_line
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
     from _model import (
         TOOLS,
@@ -59,7 +59,7 @@ except ModuleNotFoundError:  # 直接运行 python examples/l*.py
         validate_finish,
     )
     from _safety import run_bash
-    from _terminal import configure_output
+    from _terminal import configure_output, read_line
 
 # DRY_RUN：两轮脚本响应，轮次由每次 query_loop 独立管理。
 _MOCK_TOOL_CALL_ID = "mock_call_001"
@@ -170,11 +170,8 @@ def main():
     print(f"Layer 2 — Agent Loop 演示  [{mode}]  (输入 exit 退出)\n")
     messages = []
     while True:
-        try:
-            prompt = "echo hello" if args.non_interactive else input("You: ").strip()
-        except (KeyboardInterrupt, EOFError):
-            break
-        if prompt in ("exit", "quit"):
+        prompt = "echo hello" if args.non_interactive else read_line("You: ")
+        if prompt in (None, "exit", "quit"):
             break
         if not prompt:
             continue

@@ -42,8 +42,12 @@ Layer 7 — 三层权限系统
 import posixpath
 import re
 import shlex
-import sys
 import unicodedata
+
+try:
+    from examples._terminal import configure_output, read_line
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _terminal import configure_output, read_line
 
 
 # ─────────────────────────────────────────────────────────────
@@ -252,16 +256,12 @@ def suggest_rule(command: str) -> str:
 
 def ask_user_permission(command: str) -> bool:
     """第三层：兜底询问"""
-    if not sys.stdin.isatty():
-        return False
     suggestion = suggest_rule(command)
-    print("\n  [权限确认] 即将执行:")
-    print(f"    {command}")
-    print(f"  建议规则（下次自动放行）: {suggestion}")
-    try:
-        return input("  允许？[y/N] ").strip().lower() == "y"
-    except (EOFError, KeyboardInterrupt):
-        return False
+    prompt = (
+        f"\n  [权限确认] 即将执行:\n    {command}\n"
+        f"  建议规则（下次自动放行）: {suggestion}\n  允许？[y/N] "
+    )
+    return read_line(prompt, require_tty=True) in ("y", "Y")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -293,11 +293,6 @@ def can_execute(command: str, permission_system: PermissionSystem) -> bool:
 # 演示
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    if __package__:
-        from ._terminal import configure_output
-    else:
-        from _terminal import configure_output
-
     configure_output()
     print("═══ Layer 7：三层权限系统演示 ═══\n")
 

@@ -84,6 +84,24 @@ if os.environ != before or threading.active_count() != 1:
             with self.subTest(lesson=lesson):
                 self.assertTrue(self.run_python(f"examples/{lesson}.py").strip())
 
+    def test_missing_stdin_with_redirected_output(self):
+        code = """
+import runpy, sys
+sys.stdin = None
+for lesson, args in [
+    ("l1_startup", ["--config", "missing.json"]),
+    ("l2_agent_loop", ["--mock"]),
+    ("l3_tool_system", []),
+    ("l5_state_commands", []),
+    ("l7_permissions", []),
+    ("l8_streaming", ["--mock"]),
+]:
+    sys.argv = [lesson, *args]
+    runpy.run_module("examples." + lesson, run_name="__main__")
+print("finished")
+"""
+        self.assertTrue(self.run_python("-c", code).endswith("finished\n"))
+
     def test_piped_sessions(self):
         for lesson in ["l2_agent_loop", "l8_streaming"]:
             out = self.run_python(f"examples/{lesson}.py", "--mock", stdin="one\ntwo\nexit\n")

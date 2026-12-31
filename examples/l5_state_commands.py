@@ -38,6 +38,11 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from threading import RLock
 
+try:
+    from examples._terminal import configure_output, read_line
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _terminal import configure_output, read_line
+
 
 # ─────────────────────────────────────────────
 # 1. 不可变状态（对应 AppState.tsx）
@@ -239,11 +244,6 @@ def handle_input(text: str, store: AppStateStore) -> str | None:
 # 演示
 # ─────────────────────────────────────────────
 if __name__ == "__main__":
-    if __package__:
-        from ._terminal import configure_output
-    else:
-        from _terminal import configure_output
-
     configure_output()
     print("Layer 5 — 状态管理 & 斜杠命令演示\n")
     print("试试：/help  /model claude-opus-4  /cost  /clear  普通消息  exit\n")
@@ -251,11 +251,8 @@ if __name__ == "__main__":
     store = AppStateStore(AppState(), on_change=on_change)
 
     while True:
-        try:
-            text = input("You: ").strip()
-        except (KeyboardInterrupt, EOFError):
-            break
-        if text in ("exit", "quit"):
+        text = read_line("You: ")
+        if text in (None, "exit", "quit"):
             break
         if not text:
             continue

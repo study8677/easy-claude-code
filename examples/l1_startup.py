@@ -33,6 +33,11 @@ import time
 import uuid
 from pathlib import Path
 
+try:
+    from examples._terminal import configure_output, read_line
+except ModuleNotFoundError:  # 直接运行 python examples/l*.py
+    from _terminal import configure_output, read_line
+
 
 # ─────────────────────────────────────────────
 # 1. 性能检查点（对应 headlessProfiler.ts）
@@ -106,11 +111,8 @@ def run_interactive_repl(initial_prompt: str | None = None):
     if initial_prompt:
         print(f"[初始提示] {initial_prompt}")
     while True:
-        try:
-            text = input("\nYou: ").strip()
-        except (KeyboardInterrupt, EOFError):
-            break
-        if text in ("/exit", "exit", "quit"):
+        text = read_line("\nYou: ")
+        if text in (None, "/exit", "exit", "quit"):
             break
         if text.startswith("/"):
             print(f"Assistant: (处理斜杠命令 '{text}' — 见 Layer 5 示例)")
@@ -165,11 +167,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    if __package__:
-        from ._terminal import configure_output
-    else:
-        from _terminal import configure_output
-
     configure_output()
     main()
 

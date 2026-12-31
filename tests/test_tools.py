@@ -180,10 +180,26 @@ class PermissionTests(unittest.TestCase):
 
     def test_eof_and_interrupt_fail_closed(self):
         with patch.object(sys, "stdin", Mock(isatty=lambda: True)), redirect_stdout(io.StringIO()):
-            for exc in [EOFError, KeyboardInterrupt]:
+            for exc in [EOFError, KeyboardInterrupt, OSError, ValueError]:
                 with patch("builtins.input", side_effect=exc):
                     self.assertFalse(permissions.ask_user_permission("example"))
                     self.assertFalse(tools.ask_permission("write_file", {"path": "demo"}))
+
+    def test_unavailable_terminal_never_grants_permission(self):
+        closed = io.StringIO()
+        closed.close()
+        for stream in (None, closed, Mock(isatty=Mock(side_effect=OSError))):
+            with self.subTest(stream=stream), patch.object(sys, "stdin", stream), patch("builtins.input") as prompt:
+                self.assertFalse(permissions.ask_user_permission("example"))
+                self.assertFalse(tools.ask_permission("write_file", {"path": "demo"}))
+                prompt.assert_not_called()
+
+    def test_interactive_confirmation_requires_explicit_yes(self):
+        with patch.object(sys, "stdin", Mock(isatty=lambda: True)):
+            for answer in (" Y ", "yes", "", "n"):
+                with patch("builtins.input", return_value=answer):
+                    self.assertEqual(permissions.ask_user_permission("example"), answer == " Y ")
+                    self.assertEqual(tools.ask_permission("write_file", {"path": "demo"}), answer == " Y ")
 
     def test_deny_precedence_and_tokens(self):
         for command in [

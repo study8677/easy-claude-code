@@ -65,7 +65,7 @@ try:
         validate_finish,
     )
     from examples._safety import command_argv
-    from examples._terminal import configure_output
+    from examples._terminal import configure_output, read_line
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
     from _model import (
         MAX_ARGUMENTS,
@@ -80,7 +80,7 @@ except ModuleNotFoundError:  # 直接运行 python examples/l*.py
         validate_finish,
     )
     from _safety import command_argv
-    from _terminal import configure_output
+    from _terminal import configure_output, read_line
 
 
 async def mock_api_call(turn: int):
@@ -363,8 +363,8 @@ def main():
     # 在事件循环之外读取输入。No pending input thread when a turn is cancelled.
     while True:
         try:
-            prompt = "echo hello" if args.non_interactive else input("You: ").strip()
-            if prompt in ("exit", "quit"):
+            prompt = "echo hello" if args.non_interactive else read_line("You: ")
+            if prompt in (None, "exit", "quit"):
                 break
             if not prompt:
                 continue

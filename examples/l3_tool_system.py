@@ -24,17 +24,16 @@ Layer 3 — 工具系统
   4. 先开 `Tool.ts` 和 `tools.ts`
 """
 
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 try:
     from examples._safety import command_argv, run_bash, workspace_path
-    from examples._terminal import configure_output
+    from examples._terminal import configure_output, read_line
 except ModuleNotFoundError:  # 直接运行 python examples/l*.py
     from _safety import command_argv, run_bash, workspace_path
-    from _terminal import configure_output
+    from _terminal import configure_output, read_line
 
 
 # ─────────────────────────────────────────────
@@ -71,12 +70,10 @@ def ask_permission(tool_name: str, args: dict) -> bool:
     """权限不能扩大工具能力。Confirmation cannot override the allowlist."""
     if tool_name == "bash" and is_dangerous(args.get("command")):
         return False
-    if tool_name not in {"write_file", "edit_file", "bash"} or not sys.stdin.isatty():
+    if tool_name not in {"write_file", "edit_file", "bash"}:
         return False
-    try:
-        return input(f"  [权限] {tool_name}({args!r}) 允许？[y/N] ").strip().lower() == "y"
-    except (EOFError, KeyboardInterrupt):
-        return False
+    answer = read_line(f"  [权限] {tool_name}({args!r}) 允许？[y/N] ", require_tty=True)
+    return answer in ("y", "Y")
 
 
 # ─────────────────────────────────────────────
