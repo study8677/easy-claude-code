@@ -164,6 +164,56 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.get().messages[0]["content"][0]["content"], "original")
         self.assertFalse(store.undo())
 
+    def test_on_change_nested_state_isolation(self):
+        first = state.AppState(
+            messages=({"role": "user", "content": [{"type": "text", "text": "first"}]},)
+        )
+        second = state.AppState(
+            messages=({"role": "assistant", "content": [{"type": "text", "text": "second"}]},)
+        )
+        expected_first = state.AppState(
+            messages=({"role": "user", "content": [{"type": "text", "text": "first"}]},)
+        )
+        expected_second = state.AppState(
+            messages=({"role": "assistant", "content": [{"type": "text", "text": "second"}]},)
+        )
+
+        for target in ("old", "new"):
+            with self.subTest(mutate=target):
+                seen = []
+
+                def on_change(old, new, log=seen, mutate_target=target):
+                    log.append((old, new))
+                    if mutate_target == "old":
+                        old.messages[0]["content"][0]["text"] = "mutated-old"
+                    else:
+                        new.messages[0]["content"][0]["text"] = "mutated-new"
+
+                store = state.AppStateStore(first, on_change=on_change)
+                store.set(lambda _, new=second: new)
+                self.assertEqual(store.get(), expected_second)
+                self.assertEqual(len(seen), 1)
+                self.assertEqual(
+                    seen[0][0 if target == "old" else 1].messages[0]["content"][0]["text"],
+                    f"mutated-{target}",
+                )
+                self.assertEqual(
+                    seen[0][1 if target == "old" else 0],
+                    expected_second if target == "old" else expected_first,
+                )
+
+                self.assertTrue(store.undo())
+                self.assertEqual(store.get(), expected_first)
+                self.assertEqual(len(seen), 2)
+                self.assertEqual(
+                    seen[1][0 if target == "old" else 1].messages[0]["content"][0]["text"],
+                    f"mutated-{target}",
+                )
+                self.assertEqual(
+                    seen[1][1 if target == "old" else 0],
+                    expected_first if target == "old" else expected_second,
+                )
+
     def test_atomic_updates(self):
         store = state.AppStateStore(state.AppState())
 
