@@ -293,6 +293,66 @@ class MCPListingTests(unittest.TestCase):
                     expected.append(f"  … (省略 {size - 20} 项)")
                 self.assertEqual(listing, expected)
 
+    def test_preview_shows_omitted_count_for_realistic_names(self):
+        names = [
+            ".gitignore",
+            "CLAUDE.md",
+            "PHILOSOPHY.MD",
+            "PHILOSOPHY_EN.MD",
+            "README.MD",
+            "README_EN.MD",
+            "agent.md",
+            "pyproject.toml",
+            "docs",
+            "examples",
+            "scripts",
+            "tests",
+            "l1-startup.md",
+            "l2-agent-loop.md",
+            "l3-tool-system.md",
+            "l4-ui-ink.md",
+            "l5-state-commands.md",
+            "l6-advanced.md",
+            "l7-permissions.md",
+            "l8-streaming.md",
+            "l9-context.md",
+            "l10-query-engine.md",
+            "l11-api-streaming.md",
+            "l12-repl-ui.md",
+            "l13-mcp-hooks-plugins.md",
+        ]
+        directories = {"docs", "examples", "scripts", "tests"}
+        entries = [
+            SimpleNamespace(name=name, is_dir=Mock(return_value=name in directories))
+            for name in reversed(names)
+        ]
+        shown = [
+            f"  {name}/" if name in directories else f"  {name}"
+            for name in sorted(names)[:20]
+        ]
+        omitted = len(names) - 20
+        note = f"… (省略 {omitted} 项)"
+        listing = "\n".join([*shown, f"  {note}"])
+        root = Mock(spec=Path)
+        root.resolve.return_value = root
+        output = io.StringIO()
+        with (
+            patch.object(mcp, "workspace_path", return_value=root),
+            patch.object(mcp, "workspace_directory", return_value=nullcontext(root)),
+            patch.object(mcp.os, "scandir", return_value=nullcontext(iter(entries))),
+            patch.object(mcp, "workspace_file", side_effect=[io.BytesIO(b"readme"), FileNotFoundError]),
+            redirect_stdout(output),
+        ):
+            mcp.demo()
+
+        display = output.getvalue()
+        self.assertGreater(len(listing), 200)
+        self.assertNotIn(note, listing[:200])
+        self.assertEqual(display.count(note), 1)
+        self.assertIn(f"...(预览截断，工具结果共 {len(listing)} 字符)\n    {note}\n", display)
+        self.assertNotIn(sorted(names)[20], display)
+        self.assertIn(sorted(names)[0], display.split("预览截断", 1)[0])
+
 
 class PermissionTests(unittest.TestCase):
     def setUp(self):
