@@ -27,7 +27,7 @@ If you can answer â€œwhich part of the request flow am I looking at right now?â€
 
 ## What each set of materials is for
 
-- `examples/`: 10 runnable Python examples that turn the request flow into observable slices
+- `examples/`: 9 core request-flow examples + 1 MCP extension example (10 runnable Python examples) that turn the flow into observable slices
 - [`docs/paths/`](./docs/paths/README.en.md): the main study route; explains what to learn in P1-P4
 - [`docs/example-source-bridge.en.md`](./docs/example-source-bridge.en.md): connects examples, request-flow positions, source-map sections, and real files
 - [docs/source-map.en.md](./docs/source-map.en.md): traces the main call chain and its key branches
@@ -41,7 +41,7 @@ Supporting material:
 - [docs/exercises.en.md](./docs/exercises.en.md): study exercises
 - [docs/faq.en.md](./docs/faq.en.md): frequently asked questions
 
-## Where the 10 examples fit in the request flow
+## Where the 10 examples fit in the request flow (9 core + 1 MCP extension)
 
 | Example | Request-flow position | What to notice |
 |---|---|---|
@@ -54,7 +54,7 @@ Supporting material:
 | [`l7_permissions.py`](./examples/l7_permissions.py) | gate before tool execution | how the permission system intervenes before a tool actually runs |
 | [`l8_streaming.py`](./examples/l8_streaming.py) | how the flow is carried over time | why the core abstraction is closer to an async generator / event stream |
 | [`l9_context_mgmt.py`](./examples/l9_context_mgmt.py) | keeping multi-turn execution alive | how context management keeps the request flow from drifting or exploding |
-| [`l10_mcp.py`](./examples/l10_mcp.py) | tool registration | how MCP makes external tools available in the same registry as built-in tools |
+| [`l10_mcp.py`](./examples/l10_mcp.py) | tool registration outside the core flow | how MCP makes external tools available in the same registry as built-in tools (see the [English bridge](./docs/example-source-bridge.en.md)) |
 
 ## Start in 5 minutes
 
