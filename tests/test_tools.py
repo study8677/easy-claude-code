@@ -5,7 +5,7 @@ import re
 import sys
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -138,13 +138,6 @@ class ToolTests(unittest.TestCase):
                 os.fstat(call.args[0])
         self.assertEqual(self.example.read_bytes(), original)
 
-    def test_mcp_listing_is_sorted_bounded_and_marks_directories(self):
-        (self.workspace / "a").mkdir()
-        for i in range(25):
-            (self.workspace / f"b{i:02}").touch()
-        listing = self.client.call_tool("list_directory", {}).splitlines()
-        self.assertEqual(listing, ["  a/", *(f"  b{i:02}" for i in range(19))])
-
     def test_symlink_escape(self):
         outside = self.workspace.parent / "outside"
         outside.write_text("ok", encoding="utf-8")
@@ -271,6 +264,94 @@ class ToolTests(unittest.TestCase):
                 self.assertTrue(tools.is_dangerous(command))
                 self.assertTrue(self.call("bash", {"command": command}).startswith("Error"))
             self.assertEqual(self.call("bash", {"command": "echo 你好"}), "你好")
+
+
+class MCPListingTests(unittest.TestCase):
+    def test_listing_boundaries(self):
+        for size in (0, 19, 20, 21, 45):
+            with self.subTest(size=size):
+                entries = [
+                    SimpleNamespace(name=f"item{i:02}", is_dir=Mock(return_value=i == 0))
+                    for i in reversed(range(size))
+                ]
+                root = Mock(spec=Path)
+                root.resolve.return_value = root
+                with (
+                    patch.object(mcp, "workspace_path", return_value=root),
+                    patch.object(mcp, "workspace_directory", return_value=nullcontext(root)),
+                    patch.object(mcp.os, "scandir", return_value=nullcontext(iter(entries))),
+                ):
+                    client = mcp.MockMCPClient(mcp.MockMCPServer())
+                    listing = client.call_tool("list_directory", {}).splitlines()
+
+                expected = [f"  item{i:02}" for i in range(min(size, 20))]
+                if expected:
+                    expected[0] += "/"
+                else:
+                    expected.append("(空目录)")
+                if size > 20:
+                    expected.append(f"  … (省略 {size - 20} 项)")
+                self.assertEqual(listing, expected)
+
+    def test_preview_shows_omitted_count_for_realistic_names(self):
+        names = [
+            ".gitignore",
+            "CLAUDE.md",
+            "PHILOSOPHY.MD",
+            "PHILOSOPHY_EN.MD",
+            "README.MD",
+            "README_EN.MD",
+            "agent.md",
+            "pyproject.toml",
+            "docs",
+            "examples",
+            "scripts",
+            "tests",
+            "l1-startup.md",
+            "l2-agent-loop.md",
+            "l3-tool-system.md",
+            "l4-ui-ink.md",
+            "l5-state-commands.md",
+            "l6-advanced.md",
+            "l7-permissions.md",
+            "l8-streaming.md",
+            "l9-context.md",
+            "l10-query-engine.md",
+            "l11-api-streaming.md",
+            "l12-repl-ui.md",
+            "l13-mcp-hooks-plugins.md",
+        ]
+        directories = {"docs", "examples", "scripts", "tests"}
+        entries = [
+            SimpleNamespace(name=name, is_dir=Mock(return_value=name in directories))
+            for name in reversed(names)
+        ]
+        shown = [
+            f"  {name}/" if name in directories else f"  {name}"
+            for name in sorted(names)[:20]
+        ]
+        omitted = len(names) - 20
+        note = f"… (省略 {omitted} 项)"
+        listing = "\n".join([*shown, f"  {note}"])
+        root = Mock(spec=Path)
+        root.resolve.return_value = root
+        output = io.StringIO()
+        with (
+            patch.object(mcp, "workspace_path", return_value=root),
+            patch.object(mcp, "workspace_directory", return_value=nullcontext(root)),
+            patch.object(mcp.os, "scandir", return_value=nullcontext(iter(entries))),
+            patch.object(mcp, "workspace_file", side_effect=[io.BytesIO(b"readme"), FileNotFoundError]),
+            redirect_stdout(output),
+        ):
+            mcp.demo()
+
+        display = output.getvalue()
+        self.assertGreater(len(listing), 200)
+        self.assertNotIn(note, listing[:200])
+        self.assertEqual(display.count(note), 1)
+        self.assertIn(f"...(预览截断，工具结果共 {len(listing)} 字符)\n    {note}\n", display)
+        self.assertNotIn(sorted(names)[20], display)
+        self.assertIn(sorted(names)[0], display.split("预览截断", 1)[0])
 
 
 class PermissionTests(unittest.TestCase):

@@ -22,6 +22,7 @@ Layer 10 — MCP 协议：外部工具如何进入 Claude Code
 
   本示例有两个独立的限制：read_file 最多读取文件开头的 1000 个字符，
   终端只预览每个工具结果的前 200 个字符。读到 1000 个字符时，文件可能还有更多内容。
+  目录超过 20 项时，若省略计数落在这 200 个字符之外，终端会另行显示，两项限制都不放宽。
 
 无需 API Key，直接运行：
   python examples/l10_mcp.py
@@ -151,10 +152,20 @@ class MockMCPServer:
 
             path = workspace_path(self._root, raw)
             lines = []
+            total = 0
+
+            def entry_name(entry):
+                nonlocal total
+                total += 1
+                return entry.name
+
             with workspace_directory(self._root, path) as directory, os.scandir(directory) as entries:
-                for entry in heapq.nsmallest(20, entries, key=lambda item: item.name):
+                for entry in heapq.nsmallest(20, entries, key=entry_name):
                     tag = "/" if entry.is_dir(follow_symlinks=False) else ""
                     lines.append(f"  {entry.name}{tag}")
+            omitted = total - len(lines)
+            if omitted > 0:
+                lines.append(f"  … (省略 {omitted} 项)")
             return "\n".join(lines) or "(空目录)", False
         except (OSError, ValueError, RuntimeError) as exc:
             return f"[错误] {exc}", True
@@ -310,6 +321,19 @@ def build_tool_registry(mcp_client: MockMCPClient) -> dict[str, MCPTool]:
     return tools
 
 
+def listing_omitted_note(result: str, preview_limit: int) -> str | None:
+    """目录列表末行的省略说明。整行已在预览里时返回 None。"""
+    line = result.rsplit("\n", 1)[-1]
+    prefix, suffix = "  … (省略 ", " 项)"
+    if not line.startswith(prefix) or not line.endswith(suffix):
+        return None
+    count = line[len(prefix) : -len(suffix)]
+    if not count.isdecimal():
+        return None
+    note = line.strip()
+    return None if note in result[:preview_limit] else note
+
+
 # ─────────────────────────────────────────────────────────────────
 # Part 5：演示主流程
 # ─────────────────────────────────────────────────────────────────
@@ -361,12 +385,17 @@ def demo():
         except RuntimeError as exc:
             print(f"  ← {exc}")
             continue
-        preview = result[:200].replace("\n", "\n    ")
+        preview_limit = 200
+        preview = result[:preview_limit].replace("\n", "\n    ")
         print(f"  ← 工具结果:\n    {preview}")
-        if len(result) > 200:
+        if len(result) > preview_limit:
             print(f"    ...(预览截断，工具结果共 {len(result)} 字符)")
         if tool_name == "read_file" and len(result) == FILE_READ_LIMIT:
             print("    已达读取上限，文件可能还有更多内容。")
+        if tool_name == "list_directory":
+            note = listing_omitted_note(result, preview_limit)
+            if note:
+                print(f"    {note}")
 
     # 5. 架构对比总结
     print("\n" + "=" * 60)
