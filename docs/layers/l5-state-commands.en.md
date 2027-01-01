@@ -36,6 +36,18 @@ python examples/l5_state_commands.py
 
 The demo keeps the store and command shape. The real implementation has many more fields, longer lifetimes, and stricter persistence/effect boundaries.
 
+### Offline `/compact` Demo Behavior
+
+In the offline example, `/compact` **does not call a model or preserve real conversation meaning**: it replaces `messages` with a single count-only placeholder message, `{"role": "system", "content": "[已压缩 N 条历史消息]"}`. If `/compact` is repeated with no new messages, the second command returns `历史已压缩为摘要`, keeps that placeholder message, and skips `store.set()`, so it does not add another undo entry.
+
+Reproducible offline sequence:
+
+```text
+1. Add two ordinary messages (for example, two add_message(store, "user", ...) calls)
+2. Run /compact        → returns "已将 2 条消息压缩为摘要"; history becomes 1 count-only placeholder and undo depth increases by 1
+3. Run /compact again  → returns "历史已压缩为摘要"; keeps "[已压缩 2 条历史消息]" and undo depth is unchanged
+```
+
 ## Questions To Answer
 
 1. Why should message history not simply live inside a global singleton?

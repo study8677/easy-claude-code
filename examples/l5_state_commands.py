@@ -127,8 +127,8 @@ def on_change(old: AppState, new: AppState):
 # ─────────────────────────────────────────────
 # 4. 消息历史（对应 context.ts）
 #
-# 多轮记忆的全部秘密就在这里：
-# 永远追加，从不删除（除非用户 /clear）。
+# 普通消息与工具结果通过追加写入历史；
+# /clear、/compact 等显式命令才会替换或清空历史。
 # ─────────────────────────────────────────────
 def add_message(store: AppStateStore, role: str, content) -> None:
     """追加一条消息到历史"""
