@@ -72,6 +72,14 @@ class UITests(unittest.TestCase):
         for stream in (stdout, stderr):
             stream.reconfigure.assert_called_once_with(errors="backslashreplace")
 
+    def test_message_previews_mark_truncation_for_each_role(self):
+        for role in ('user', 'assistant', 'tool'):
+            for length in (79, 80, 81):
+                view = ui.UIState(messages=[{'role': role, 'content': 'x' * length}])
+                rendered = ui.format_ui(view)
+                preview = 'x' * length if length <= 80 else 'x' * 79 + '…'
+                self.assertIn(preview, rendered)
+
     def test_format_and_invalid_update(self):
         view = ui.UIState(status="thinking")
         expected = ui.format_ui(view)
