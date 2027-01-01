@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 READMES = ("README.MD", "README_EN.MD")
+EXAMPLE_INDEXES = (*READMES, "docs/example-source-bridge.md", "docs/example-source-bridge.en.md")
 LESSON = re.compile(r"\bl\d+_\w+\.py\b")
 EXAMPLE_COUNT = re.compile(
     r"\b(\d+)\s+(?:(?:runnable|Python)\s+)*examples\b|"
@@ -163,17 +164,23 @@ def parse_doc(path: str, text: str, errors: list[str]):
     return anchors, links
 
 
-def check_examples(files: set[str], docs: dict[str, str]) -> list[str]:
+def check_examples(
+    tracked: set[str], docs: dict[str, str], linked_paths: dict[str, set[str]]
+) -> list[str]:
     errors = []
-    examples = {p.name for p in map(Path, files) if p.parent == Path("examples") and LESSON.fullmatch(p.name)}
+    examples = {
+        path.as_posix()
+        for path in map(Path, tracked)
+        if path.parent == Path("examples") and LESSON.fullmatch(path.name)
+    }
     if len(examples) != 10:
         errors.append(f"examples: expected 10 lessons, found {len(examples)}")
-    for readme in READMES:
-        if readme not in docs:
-            errors.append(f"missing {readme}")
+    for index in EXAMPLE_INDEXES:
+        if index not in docs:
+            errors.append(f"missing {index}")
             continue
-        for name in sorted(examples.difference(LESSON.findall(docs[readme]))):
-            errors.append(f"{readme}: missing example {name}")
+        for path in sorted(examples - linked_paths[index]):
+            errors.append(f"{index}: missing example {Path(path).name}")
     for path, text in docs.items():
         if path not in (*READMES, "CLAUDE.md", "agent.md") and not re.fullmatch(r"docs/faq[^/]*\.md", path):
             continue
@@ -214,6 +221,7 @@ def check_docs(root: Path = ROOT) -> list[str]:
                         f"{path} and {pair}: example references differ: {', '.join(sorted(mismatch))}"
                     )
 
+    linked_paths = {index: set() for index in EXAMPLE_INDEXES}
     for path, destinations in links.items():
         for number, dest in destinations:
             try:
@@ -231,8 +239,10 @@ def check_docs(root: Path = ROOT) -> list[str]:
                 errors.append(f"{path}:{number}: broken or untracked link {dest}")
             elif parts.fragment and unquote(parts.fragment) not in anchors.get(target, set()):
                 errors.append(f"{path}:{number}: broken anchor {dest}")
+            elif path in linked_paths:
+                linked_paths[path].add(target)
 
-    errors.extend(check_examples(files, docs))
+    errors.extend(check_examples(tracked, docs, linked_paths))
     return errors
 
 

@@ -21,7 +21,10 @@ class DocsCheckTests(unittest.TestCase):
         for name in examples:
             self.write(f"examples/{name}")
         for readme in ("README.MD", "README_EN.MD"):
-            self.write(readme, "\n".join(examples))
+            self.write(readme, "\n".join(f"[{name}](./examples/{name})" for name in examples))
+        self.bridges = ("docs/example-source-bridge.md", "docs/example-source-bridge.en.md")
+        for bridge in self.bridges:
+            self.write(bridge, "\n".join(f"[{name}](../examples/{name})" for name in examples))
 
     def write(self, name, text=""):
         path = self.root / name
@@ -207,7 +210,7 @@ class DocsCheckTests(unittest.TestCase):
 
     def test_both_readmes_must_cover_every_lesson(self):
         for readme in ("README.MD", "README_EN.MD"):
-            self.write(readme, "\n".join(f"l{i}_lesson.py" for i in range(1, 10)))
+            self.write(readme, "\n".join(f"[lesson](examples/l{i}_lesson.py)" for i in range(1, 10)))
         self.assertEqual(
             check_docs(self.root),
             [
@@ -215,3 +218,18 @@ class DocsCheckTests(unittest.TestCase):
                 "README_EN.MD: missing example l10_lesson.py",
             ],
         )
+
+    def test_matching_bridges_can_both_lack_a_lesson_link(self):
+        for bridge in self.bridges:
+            path = self.root / bridge
+            text = path.read_text(encoding="utf-8")
+            self.write(bridge, text.replace("(../examples/l10_lesson.py)", "(../examples/l1_lesson.py)"))
+        self.assertEqual(
+            check_docs(self.root),
+            [f"{bridge}: missing example l10_lesson.py" for bridge in self.bridges],
+        )
+
+    def test_missing_bridge_pair(self):
+        for bridge in self.bridges:
+            (self.root / bridge).unlink()
+        self.assertEqual(check_docs(self.root), [f"missing {bridge}" for bridge in self.bridges])

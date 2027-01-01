@@ -107,6 +107,8 @@ python3 scripts/smoke_examples.py
 python3 scripts/check_docs.py
 ```
 
+Run `python3 scripts/check_docs.py` on its own to verify that both READMEs and both source bridges link to every tracked lesson. This offline check needs only the Python standard library and does not run the examples or require the local `claudecode_src` mirror.
+
 ## After this page, where should you go next?
 
 - Want the staged learning route? Read [Learning Paths (English)](./docs/paths/README.en.md)
