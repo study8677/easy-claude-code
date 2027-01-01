@@ -32,6 +32,7 @@ Layer 5 — 状态管理 & 斜杠命令
   4. 先开 `history.ts`、`commands/` 和 `screens/REPL.tsx`
 """
 
+import re
 from collections import deque
 from collections.abc import Callable
 from copy import deepcopy
@@ -197,9 +198,15 @@ def cmd_compact(store: AppStateStore, _args: str) -> str:
     对应 commands/compact.ts：压缩对话历史（保留摘要，节省 context window）。
     真实实现会调用模型生成摘要后替换历史；这里只做演示。
     """
-    count = len(store.get().messages)
+    messages = store.get().messages
+    count = len(messages)
     if not count:
         return "没有需要压缩的消息"
+    # Only the demo's generated system summary is already compacted.
+    if count == 1 and messages[0].get("role") == "system":
+        content = messages[0].get("content")
+        if isinstance(content, str) and re.fullmatch(r"\[已压缩 [1-9][0-9]* 条历史消息\]", content):
+            return "历史已压缩为摘要"
     store.set(lambda s: replace(s,
         messages=({"role": "system", "content": f"[已压缩 {count} 条历史消息]"},)
     ))

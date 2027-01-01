@@ -175,6 +175,48 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(store.undo())
         self.assertEqual(store.get(), before)
 
+    def test_repeated_compact_preserves_summary_and_only_undo_step(self):
+        change = Mock()
+        store = state.AppStateStore(state.AppState(cost_usd=3.5), change, max_history=1)
+        state.handle_input("hello", store)
+        state.add_message(store, "assistant", "hi")
+        original = store.get()
+        change.reset_mock()
+
+        self.assertEqual(state.handle_input("/compact", store), "已将 2 条消息压缩为摘要")
+        compacted = replace(original, messages=({"role": "system", "content": "[已压缩 2 条历史消息]"},))
+        self.assertEqual(store.get(), compacted)
+        change.assert_called_once_with(original, compacted)
+
+        change.reset_mock()
+        reply = state.handle_input("/compact", store)
+        self.assertEqual(store.get(), compacted)
+        change.assert_not_called()
+        self.assertEqual(reply, "历史已压缩为摘要")
+
+        self.assertTrue(store.undo())
+        self.assertEqual(store.get(), original)
+        change.assert_called_once_with(compacted, original)
+        self.assertFalse(store.undo())
+
+    def test_compact_does_not_mistake_user_text_or_other_system_messages_for_summary(self):
+        for role, content in (
+            ("user", "ordinary message"),
+            ("user", "[已压缩 2 条历史消息]"),
+            ("system", "[已压缩 2 条历史消息] extra"),
+        ):
+            with self.subTest(role=role, content=content):
+                change = Mock()
+                original = state.AppState(messages=({"role": role, "content": content},))
+                store = state.AppStateStore(original, change, max_history=1)
+
+                self.assertEqual(state.handle_input("/compact", store), "已将 1 条消息压缩为摘要")
+                compacted = replace(original, messages=({"role": "system", "content": "[已压缩 1 条历史消息]"},))
+                self.assertEqual(store.get(), compacted)
+                change.assert_called_once_with(original, compacted)
+                self.assertTrue(store.undo())
+                self.assertEqual(store.get(), original)
+
     def test_model_selection_avoids_redundant_undo_entries(self):
         change = Mock()
         state_a = state.AppState(model="model-a")
