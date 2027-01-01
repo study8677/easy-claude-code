@@ -104,15 +104,16 @@ def format_ui(state: UIState, color: bool = False) -> str:
     for msg in recent:
         role = msg["role"]
         content = msg["content"]
+        preview = content if len(content) <= 80 else content[:79] + '…'
         if role == "user":
             prefix = c(Color.CYAN + Color.BOLD, "  You  ")
-            text = c(Color.WHITE, content[:80])
+            text = c(Color.WHITE, preview)
         elif role == "assistant":
             prefix = c(Color.GREEN + Color.BOLD, "  AI   ")
-            text = c(Color.WHITE, content[:80])
+            text = c(Color.WHITE, preview)
         else:
             prefix = c(Color.GRAY, "  tool ")
-            text = c(Color.GRAY, content[:80])
+            text = c(Color.GRAY, preview)
         lines.append(f"{prefix}  {text}")
 
     lines.append("")
