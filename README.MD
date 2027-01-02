@@ -107,6 +107,8 @@ python3 scripts/smoke_examples.py
 python3 scripts/check_docs.py
 ```
 
+单独运行 `python3 scripts/check_docs.py`，即可检查中英文 README 和两份示例源码桥接文档是否都链接到每个已纳入版本控制的示例。此离线检查只依赖 Python 标准库，不运行示例，也不需要本地 `claudecode_src` 镜像。
+
 ## 读完首页后，下一步去哪
 
 - 想按阶段学：看 [学习路径（中文）](./docs/paths/README.md)

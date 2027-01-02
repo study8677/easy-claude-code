@@ -6,6 +6,17 @@ permissions:
   contents: read
 
 jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/check_docs.py
+
   verify:
     strategy:
       fail-fast: false
@@ -33,4 +44,3 @@ jobs:
         run: python -m py_compile examples/*.py scripts/*.py tests/*.py
       - run: pytest --cov=examples --cov-report=term-missing
       - run: python scripts/smoke_examples.py
-      - run: python scripts/check_docs.py
