@@ -471,7 +471,7 @@ class L5RestoredHistoryLogTests(unittest.TestCase):
 
     def test_single_append_keeps_preview(self):
         text = "中😀" * 30
-        preview = f"  [state] +消息 [assistant]: {text[:50]}"
+        preview = f"  [state] +消息 [assistant]: {text[:49]}…"
         self.assertEqual(
             self.captured(lambda: state.add_message(self.store, "assistant", text)),
             [preview],
@@ -481,6 +481,25 @@ class L5RestoredHistoryLogTests(unittest.TestCase):
             self.captured(lambda: state.add_message(empty, "user", None)),
             ["  [state] +消息 [user]: None"],
         )
+
+        def test_truncated_previews_are_marked_with_ellipsis(self):
+        short = "x" * 47
+        self.assertEqual(
+            self.captured(lambda: state.add_message(self.store, "assistant", short)),
+            [f"  [state] +消息 [assistant]: {short}"],
+        )
+        medium = "x" * 52
+        self.assertEqual(
+            self.captured(lambda: state.add_message(self.store, "assistant", medium)),
+            [f"  [state] +消息 [assistant]: {medium[:49]}…"],
+        )
+        long_text = "x" * 80
+        output = self.captured(lambda: state.add_message(self.store, "assistant", long_text))
+        self.assertEqual(
+            output,
+            [f"  [state] +消息 [assistant]: {long_text[:49]}…"],
+        )
+        self.assertNotIn("...", output[0])
 
     def test_other_increases_log_counts(self):
         messages = self.original.messages

@@ -111,7 +111,9 @@ class AppStateStore:
 def on_change(old: AppState, new: AppState):
     if len(new.messages) == len(old.messages) + 1 and new.messages[:-1] == old.messages:
         latest = new.messages[-1]
-        print(f"  [state] +消息 [{latest['role']}]: {str(latest['content'])[:50]}")
+        content = str(latest["content"])
+        preview = content if len(content) <= 50 else content[:49] + "…"
+        print(f"  [state] +消息 [{latest['role']}]: {preview}")
     elif new.messages != old.messages:
         print(f"  [state] 消息数: {len(old.messages)} → {len(new.messages)}")
     if new.permission_mode != old.permission_mode:
