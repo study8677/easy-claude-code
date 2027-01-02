@@ -433,3 +433,74 @@ class ContextTests(unittest.TestCase):
         line = mgr.status([{"content": "x" * 900}], no_color=True)
         self.assertEqual(len(line.split("[")[1].split("]")[0]), 30)
         self.assertNotIn("\033", line)
+
+
+class L5RestoredHistoryLogTests(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+
+        def callback(old, new):
+            self.calls.append((old, new))
+            state.on_change(old, new)
+
+        self.store = state.AppStateStore(state.AppState(cost_usd=0.01), on_change=callback)
+        state.add_message(self.store, "user", "fictional question")
+        state.add_message(self.store, "assistant", "fictional reply")
+        self.original = self.store.get()
+
+    def captured(self, action):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            action()
+        return out.getvalue().splitlines()
+
+    def test_undo_clear_and_compact_logs_restored_counts(self):
+        for command, before, after in [
+            (state.cmd_clear, "0", "0 → 2"),
+            (state.cmd_compact, "1", "1 → 2"),
+        ]:
+            with self.subTest(command=command.__name__):
+                calls = len(self.calls)
+                changed = self.captured(lambda command=command: command(self.store, ""))
+                self.assertEqual(changed, [f"  [state] 消息数: 2 → {before}"])
+                restored = self.captured(self.store.undo)
+                self.assertEqual(restored, [f"  [state] 消息数: {after}"])
+                self.assertEqual(self.store.get(), self.original)
+                self.assertEqual(self.store.get().cost_usd, 0.01)
+                self.assertEqual(len(self.calls), calls + 2)
+
+    def test_single_append_keeps_preview(self):
+        text = "中😀" * 30
+        preview = f"  [state] +消息 [assistant]: {text[:50]}"
+        self.assertEqual(
+            self.captured(lambda: state.add_message(self.store, "assistant", text)),
+            [preview],
+        )
+        empty = state.AppStateStore(state.AppState(), on_change=state.on_change)
+        self.assertEqual(
+            self.captured(lambda: state.add_message(empty, "user", None)),
+            ["  [state] +消息 [user]: None"],
+        )
+
+    def test_other_increases_log_counts(self):
+        messages = self.original.messages
+        extra = {"role": "user", "content": "another fictional message"}
+        batch = self.captured(lambda: self.store.set(
+            lambda s: replace(s, messages=messages + (extra, extra))
+        ))
+        self.assertEqual(batch, ["  [state] 消息数: 2 → 4"])
+        lines = self.captured(lambda: state.on_change(
+            self.original,
+            replace(self.original, messages=(extra, messages[0], messages[1])),
+        ))
+        self.assertEqual(lines, ["  [state] 消息数: 2 → 3"])
+
+    def test_unchanged_messages_preserve_other_logs(self):
+        self.assertEqual(self.captured(lambda: self.store.set(lambda s: s)), [])
+        lines = self.captured(lambda: self.store.set(
+            lambda s: replace(s, cost_usd=0.02, model="fictional-model")
+        ))
+        self.assertEqual(lines, [
+            "  [state] 模型切换: deepseek-chat → fictional-model",
+            "  [state] 费用更新: $0.0200",
+        ])

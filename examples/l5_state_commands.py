@@ -109,7 +109,7 @@ class AppStateStore:
 # 每次 set_state 都会触发这里，做持久化/日志/UI 更新等副作用。
 # ─────────────────────────────────────────────
 def on_change(old: AppState, new: AppState):
-    if len(new.messages) > len(old.messages):
+    if len(new.messages) == len(old.messages) + 1 and new.messages[:-1] == old.messages:
         latest = new.messages[-1]
         print(f"  [state] +消息 [{latest['role']}]: {str(latest['content'])[:50]}")
     elif new.messages != old.messages:
