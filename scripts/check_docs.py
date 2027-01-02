@@ -33,10 +33,13 @@ HEADERS = {
 }
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*(\S*)")
 INLINE_CODE = re.compile(r"(`+).*?\1")
-# Inline links (including images), reference definitions and HTML links.
+DEFINITION = re.compile(r"^\s*\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
+# Full, collapsed and shortcut references. Consume inline links and images
+# too, so their display text cannot accidentally use a shortcut definition.
+REFERENCE = re.compile(r"(?<!\\)(!?)\[([^\[\]]*)\](?:\[([^\[\]]*)\]|(\([^)]*\)))?")
+# Inline links (including images) and HTML links.
 LINK = re.compile(
     r"(?<!\\)\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()]*\))+)"
-    r"|^\s*\[[^\]]+\]:\s*(<[^>]*>|\S+)"
     r"""|<(?:a|img)\s+[^>]*?\b(?:href|src)=["']([^"']+)["']""",
     re.IGNORECASE,
 )
@@ -136,9 +139,15 @@ def slugify(heading: str) -> str:
     return re.sub(r"[^\w -]", "", heading).replace(" ", "-")
 
 
+def reference_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
 def parse_doc(path: str, text: str, errors: list[str]):
     anchors = set()
     links = []
+    definitions = {}
+    used = set()
     previous = ""
     for number, line in prose_lines(path, text, errors):
         visible = INLINE_CODE.sub("", line)
@@ -157,11 +166,23 @@ def parse_doc(path: str, text: str, errors: list[str]):
                 suffix += 1
                 slug = f"{base}-{suffix}"
             anchors.add(slug)
-        for link in LINK.finditer(visible):
-            dest = next(value for value in link.groups() if value is not None)
-            links.append((number, html.unescape(dest.strip("<>"))))
+        if definition := DEFINITION.match(visible):
+            label = reference_label(definition[1])
+            definitions.setdefault(label, number)  # The first definition wins.
+            links.append((number, html.unescape(definition[2].strip("<>")), label))
+        else:
+            for link in LINK.finditer(visible):
+                dest = next(value for value in link.groups() if value is not None)
+                links.append((number, html.unescape(dest.strip("<>")), None))
+            for image, caption, label, inline in REFERENCE.findall(visible):
+                if not image and not inline:
+                    used.add(reference_label(label or caption))
         previous = line.strip()
-    return anchors, links
+    # Validate every destination, even if no visible link uses it.
+    return anchors, [
+        (number, dest, label is None or (label in used and definitions[label] == number))
+        for number, dest, label in links
+    ]
 
 
 def check_examples(
@@ -223,7 +244,7 @@ def check_docs(root: Path = ROOT) -> list[str]:
 
     linked_paths = {index: set() for index in EXAMPLE_INDEXES}
     for path, destinations in links.items():
-        for number, dest in destinations:
+        for number, dest, is_used in destinations:
             try:
                 parts = urlsplit(dest)
             except ValueError:
@@ -239,7 +260,7 @@ def check_docs(root: Path = ROOT) -> list[str]:
                 errors.append(f"{path}:{number}: broken or untracked link {dest}")
             elif parts.fragment and unquote(parts.fragment) not in anchors.get(target, set()):
                 errors.append(f"{path}:{number}: broken anchor {dest}")
-            elif path in linked_paths:
+            elif is_used and path in linked_paths:
                 linked_paths[path].add(target)
 
     errors.extend(check_examples(tracked, docs, linked_paths))

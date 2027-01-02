@@ -219,6 +219,29 @@ class DocsCheckTests(unittest.TestCase):
             ],
         )
 
+    def test_only_used_reference_definitions_cover_lessons(self):
+        lessons = [f"[lesson](examples/l{i}_lesson.py)" for i in range(1, 7)]
+        self.write(
+            "README_EN.MD",
+            "\n".join(lessons) + """
+[Seven][lesson 7] [Eight][] [Nine]
+`[Ten][unused]` [unused](examples/l1_lesson.py)
+
+[Lesson  7]: examples/l7_lesson.py
+[eight]: examples/l8_lesson.py
+[nine]: examples/l9_lesson.py
+[unused]: examples/l10_lesson.py
+[broken]: examples/missing.py
+""",
+        )
+        self.assertEqual(
+            check_docs(self.root),
+            [
+                "README_EN.MD:14: broken or untracked link examples/missing.py",
+                "README_EN.MD: missing example l10_lesson.py",
+            ],
+        )
+
     def test_matching_bridges_can_both_lack_a_lesson_link(self):
         for bridge in self.bridges:
             path = self.root / bridge
